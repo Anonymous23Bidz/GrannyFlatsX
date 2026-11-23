@@ -151,6 +151,7 @@ function hello_child_enqueue_assets()
                 'url' => $google_maps_url,
             ]
         );
+
     }
 }
 add_action('wp_enqueue_scripts', 'hello_child_enqueue_assets');

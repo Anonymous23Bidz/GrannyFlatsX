@@ -613,7 +613,7 @@ function get_quote_send_email()
         ? sanitize_file_name(basename($uploaded_path))
         : 'No attachment provided';
 
-    $to      = 'lead.nextgengrannyflats@gmail.com';
+    $to = GXF_LEAD_EMAIL;
     $subject = 'Get a Quote Enquiry - ' . $name;
 
     $headers = [

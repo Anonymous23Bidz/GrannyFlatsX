@@ -2,6 +2,7 @@
 
 function property_check_form_shortcode()
 {
+
     ob_start();
 
 ?>
@@ -24,6 +25,11 @@ function property_check_form_shortcode()
 
         <input type="hidden" id="property-priority" name="priority" value="Medium" readonly>
         <input type="hidden" id="property-priority-score" name="priority_score" value="0" readonly>
+        <input type="hidden" name="property_lot_geometry" id="property-lot-geometry">
+        <input type="hidden" name="property_lot_image" id="property-lot-image">
+        <input type="hidden" name="property_lot_slope_data" id="property-lot-slope-data">
+        <input type="hidden" name="property_lot_setback_path" id="property-lot-setback-path">
+        <input type="hidden" name="property_data_status" id="property-data-status">
 
         <div class="gfx-wrap">
             <div class="gfx-grid">
@@ -120,10 +126,26 @@ function property_check_form_shortcode()
 
                     <!-- Step 3: API Results & Form -->
                     <div class="gfx-stp" id="s3">
-                        <div class="gfx-result">
-                            <div class="gfx-result-head">
-                                <i class="ti ti-circle-check" aria-hidden="true"></i>
-                                Your property may suit a granny flat
+                        <div class="gfx-result" id="res-block" style="display:none;">
+                            <div id="property-lot-preview" class="property-lot-preview" hidden>
+                                <div class="property-lot-preview-header">
+                                    <h6>Property Aerial View</h6>
+                                    <!-- <div class="gfx-result-head">
+                                        <i class="fa-regular fa-circle-check" aria-hidden="true"></i>
+                                        Your property may suit a granny flat
+                                    </div> -->
+                                </div>
+
+                                <div
+                                    id="property-lot-map"
+                                    class="property-lot-map"
+                                    role="img"
+                                    aria-label="Satellite aerial view showing the selected property boundary"></div>
+
+                                <div class="gfx-source">
+                                    <span>Source: NSW Planning Portal</span>
+
+                                </div>
                             </div>
 
                             <div class="gfx-facts">
@@ -131,11 +153,6 @@ function property_check_form_shortcode()
                                     <div class="gfx-fact-label"> Zoning</div>
                                     <div class="gfx-fact-value" id="res-zoning"> - </div>
                                 </div>
-
-                                <!-- <div>
-                                    <div class="gfx-fact-label"> Lot size </div>
-                                    <div class="gfx-fact-value" id="res-actual-lotsize"> - </div>
-                                </div> -->
 
                                 <div>
                                     <div class="gfx-fact-label"> Lot size </div>
@@ -145,10 +162,6 @@ function property_check_form_shortcode()
                                     <div class="gfx-fact-label">Bushfire</div>
                                     <div class="gfx-fact-value" id="res-bushfire"> - </div>
                                 </div>
-                            </div>
-
-                            <div class="gfx-source">
-                                Source: NSW Planning Portal
                             </div>
 
                         </div>
@@ -226,20 +239,704 @@ add_shortcode(
     'property_check_form_shortcode'
 );
 
-/**
- * Send Property Check Report
- */
+add_action('wp_mail_failed', function ($error) {
+    error_log('GXF EMAIL ERROR: ' . $error->get_error_message());
+
+    $error_data = $error->get_error_data();
+
+    if (!empty($error_data)) {
+        error_log('GXF EMAIL ERROR DATA: ' . print_r($error_data, true));
+    }
+});
+
+function property_check_fetch_spatial_data()
+{
+    if (
+        !isset($_POST['property_check_nonce']) ||
+        !wp_verify_nonce(
+            sanitize_text_field(wp_unslash($_POST['property_check_nonce'])),
+            'property_check_form'
+        )
+    ) {
+        wp_send_json_error(['message' => 'Security check failed. Please refresh the page and try again.'], 403);
+    }
+
+    $resource = isset($_POST['resource'])
+        ? sanitize_key(wp_unslash($_POST['resource']))
+        : '';
+    $layer = isset($_POST['layer']) ? absint($_POST['layer']) : 0;
+
+    $services = [
+        'parcel' => [
+            'base_url' => 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Land_Parcel_Property_Theme_multiCRS/FeatureServer',
+            'layers'   => [8],
+            'ttl'      => 30 * DAY_IN_SECONDS,
+        ],
+        'planning' => [
+            'base_url' => 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning/Planning_Portal_Principal_Planning/MapServer',
+            'layers'   => [16, 19, 22, 221],
+            'ttl'      => DAY_IN_SECONDS,
+        ],
+        'hazard' => [
+            'base_url' => 'https://mapprod3.environment.nsw.gov.au/arcgis/rest/services/ePlanning/Planning_Portal_Hazard/MapServer',
+            'layers'   => [229, 230],
+            'ttl'      => 6 * HOUR_IN_SECONDS,
+        ],
+        'elevation' => [
+            'base_url' => 'https://portal.spatial.nsw.gov.au/server/rest/services/NSW_Elevation_and_Depth_Theme_multiCRS/FeatureServer',
+            'layers'   => [0],
+            'ttl'      => 30 * DAY_IN_SECONDS,
+        ],
+    ];
+
+    if (!isset($services[$resource]) || !in_array($layer, $services[$resource]['layers'], true)) {
+        wp_send_json_error(['message' => 'Unsupported property-data request.'], 400);
+    }
+
+    $geometry_type = isset($_POST['geometry_type'])
+        ? sanitize_text_field(wp_unslash($_POST['geometry_type']))
+        : '';
+    $geometry = isset($_POST['geometry']) ? wp_unslash($_POST['geometry']) : '';
+    $input_sr = isset($_POST['in_sr']) ? absint($_POST['in_sr']) : 4326;
+
+    if (!in_array($input_sr, [4326, 7844], true)) {
+        wp_send_json_error(['message' => 'Unsupported spatial reference.'], 400);
+    }
+
+    if ($geometry_type === 'esriGeometryPoint') {
+        $coordinates = array_map('trim', explode(',', $geometry));
+
+        if (
+            count($coordinates) !== 2 ||
+            !is_numeric($coordinates[0]) ||
+            !is_numeric($coordinates[1]) ||
+            (float) $coordinates[0] < -180 || (float) $coordinates[0] > 180 ||
+            (float) $coordinates[1] < -90 || (float) $coordinates[1] > 90
+        ) {
+            wp_send_json_error(['message' => 'Invalid property location.'], 400);
+        }
+
+        $geometry = (float) $coordinates[0] . ',' . (float) $coordinates[1];
+    } elseif ($geometry_type === 'esriGeometryPolygon') {
+        $polygon = json_decode($geometry, true);
+
+        if (
+            !is_array($polygon) ||
+            empty($polygon['rings']) ||
+            !is_array($polygon['rings']) ||
+            strlen($geometry) > 50000
+        ) {
+            wp_send_json_error(['message' => 'Invalid property boundary.'], 400);
+        }
+
+        foreach ($polygon['rings'] as $ring) {
+            if (!is_array($ring) || count($ring) < 4) {
+                wp_send_json_error(['message' => 'Invalid property boundary.'], 400);
+            }
+
+            foreach ($ring as $point) {
+                if (
+                    !is_array($point) || count($point) < 2 ||
+                    !is_numeric($point[0]) || !is_numeric($point[1]) ||
+                    (float) $point[0] < -180 || (float) $point[0] > 180 ||
+                    (float) $point[1] < -90 || (float) $point[1] > 90
+                ) {
+                    wp_send_json_error(['message' => 'Invalid property boundary.'], 400);
+                }
+            }
+        }
+
+        $geometry = wp_json_encode(['rings' => $polygon['rings']]);
+    } else {
+        wp_send_json_error(['message' => 'Unsupported property geometry.'], 400);
+    }
+
+    $params = [
+        'geometry'     => $geometry,
+        'geometryType' => $geometry_type,
+        'inSR'         => $input_sr,
+        'spatialRel'   => 'esriSpatialRelIntersects',
+        'outFields'    => '*',
+        'returnGeometry' => ($geometry_type === 'esriGeometryPoint' || $resource === 'elevation') ? 'true' : 'false',
+        'outSR'        => 7844,
+        'f'            => 'json',
+    ];
+    $cache_key = 'property_check_spatial_' . md5($resource . $layer . wp_json_encode($params));
+    $cached = get_transient($cache_key);
+
+    if (is_array($cached)) {
+        wp_send_json_success($cached);
+    }
+
+    $url = add_query_arg($params, $services[$resource]['base_url'] . '/' . $layer . '/query');
+    $response = null;
+
+    for ($attempt = 0; $attempt < 3; $attempt++) {
+        $response = wp_remote_get($url, [
+            'timeout'     => 15,
+            'redirection' => 2,
+            'headers'     => ['Accept' => 'application/json'],
+        ]);
+
+        if (!is_wp_error($response) && wp_remote_retrieve_response_code($response) >= 200 && wp_remote_retrieve_response_code($response) < 300) {
+            break;
+        }
+
+        if ($attempt < 2) {
+            usleep(300000 * ($attempt + 1));
+        }
+    }
+
+    if (is_wp_error($response) || wp_remote_retrieve_response_code($response) < 200 || wp_remote_retrieve_response_code($response) >= 300) {
+        error_log('Property Check NSW API failure: ' . $resource . '/' . $layer);
+        wp_send_json_error([
+            'message' => 'NSW property records are temporarily unavailable. Please try again shortly.',
+        ], 502);
+    }
+
+    $data = json_decode(wp_remote_retrieve_body($response), true);
+
+    if (!is_array($data) || !empty($data['error'])) {
+        wp_send_json_error(['message' => 'NSW property records returned an invalid response.'], 502);
+    }
+
+    set_transient($cache_key, $data, $services[$resource]['ttl']);
+    wp_send_json_success($data);
+}
+
+add_action('wp_ajax_property_check_spatial_data', 'property_check_fetch_spatial_data');
+add_action('wp_ajax_nopriv_property_check_spatial_data', 'property_check_fetch_spatial_data');
+
+function gxf_offset_latlng($lat, $lng, $east, $north)
+{
+    return [
+        $lat + ($north / 111132),
+        $lng + ($east / (111320 * cos(deg2rad($lat)))),
+    ];
+}
+
+function gxf_delta_meters($a, $b)
+{
+    $lat0 = ($a[0] + $b[0]) / 2;
+    return [
+        ($b[1] - $a[1]) * 111320 * cos(deg2rad($lat0)), // east
+        ($b[0] - $a[0]) * 111132,                       // north
+    ];
+}
+
+function gxf_dashed_paths($points, $style, $dash = 2.0, $gap = 1.5)
+{
+    $paths = [];
+
+    for ($i = 0; $i < count($points) - 1; $i++) {
+        $a = $points[$i];
+        $b = $points[$i + 1];
+
+        list($dx, $dy) = gxf_delta_meters($a, $b);
+        $len = hypot($dx, $dy);
+        if ($len < 0.1) {
+            continue;
+        }
+
+        $ux = $dx / $len;
+        $uy = $dy / $len;
+
+        for ($t = 0; $t < $len; $t += $dash + $gap) {
+            $t_end = min($t + $dash, $len);
+
+            $p1 = gxf_offset_latlng($a[0], $a[1], $ux * $t, $uy * $t);
+            $p2 = gxf_offset_latlng($a[0], $a[1], $ux * $t_end, $uy * $t_end);
+
+            $paths[] = $style . '|' . round($p1[0], 7) . ',' . round($p1[1], 7)
+                . '|' . round($p2[0], 7) . ',' . round($p2[1], 7);
+        }
+    }
+
+    return $paths;
+}
+
+function gxf_latlng_to_pixel($lat, $lng, $center_lat, $center_lng, $zoom, $scale, $image_px)
+{
+    $world = 256 * pow(2, $zoom);
+
+    $project = function ($lat, $lng) use ($world) {
+        $sin = sin(deg2rad($lat));
+        return [
+            ($lng + 180) / 360 * $world,
+            (0.5 - log((1 + $sin) / (1 - $sin)) / (4 * M_PI)) * $world,
+        ];
+    };
+
+    $p = $project($lat, $lng);
+    $c = $project($center_lat, $center_lng);
+
+    return [
+        ($p[0] - $c[0]) * $scale + $image_px / 2,
+        ($p[1] - $c[1]) * $scale + $image_px / 2,
+    ];
+}
+
+function gxf_find_label_font()
+{
+    if (defined('GXF_LABEL_FONT_FILE') && is_readable(GXF_LABEL_FONT_FILE)) {
+        return GXF_LABEL_FONT_FILE;
+    }
+
+    $upload = wp_upload_dir();
+    $dir    = trailingslashit($upload['basedir']) . 'gxf-fonts';
+    $file   = $dir . '/DMSans-SemiBold.ttf';
+
+    if (is_readable($file) && filesize($file) > 10000) {
+        return $file;
+    }
+
+    if (get_transient('gxf_font_download_failed')) {
+        return '';
+    }
+
+    $fail = function ($reason) {
+        error_log('GXF Static Maps: Google Font download failed - ' . $reason);
+        set_transient('gxf_font_download_failed', 1, HOUR_IN_SECONDS);
+        return '';
+    };
+
+    $css_response = wp_remote_get('https://fonts.googleapis.com/css2?family=DM+Sans:wght@600', [
+        'timeout'    => 10,
+        'user-agent' => 'Mozilla/5.0 (Linux; U; Android 2.2; en-us; Nexus One Build/FRF91) AppleWebKit/533.1 (KHTML, like Gecko) Version/4.0 Mobile Safari/533.1',
+    ]);
+
+    if (is_wp_error($css_response) || wp_remote_retrieve_response_code($css_response) !== 200) {
+        return $fail('could not fetch the font CSS');
+    }
+
+    if (!preg_match('/url\((https:\/\/fonts\.gstatic\.com[^)]+\.ttf)\)/', wp_remote_retrieve_body($css_response), $m)) {
+        return $fail('no .ttf link found in the font CSS');
+    }
+
+    $font_response = wp_remote_get($m[1], ['timeout' => 20]);
+
+    if (is_wp_error($font_response) || wp_remote_retrieve_response_code($font_response) !== 200) {
+        return $fail('could not download the font file');
+    }
+
+    $font_data = wp_remote_retrieve_body($font_response);
+
+    if (strlen($font_data) < 10000 || !in_array(substr($font_data, 0, 4), ["\x00\x01\x00\x00", 'OTTO', 'true'], true)) {
+        return $fail('downloaded file is not a valid font');
+    }
+
+    if (!wp_mkdir_p($dir) || file_put_contents($file, $font_data) === false) {
+        return $fail('could not save the font to ' . $dir);
+    }
+
+    error_log('GXF Static Maps: DM Sans downloaded to ' . $file);
+    return $file;
+}
+
+function gxf_overlay_slope_marks($png, $marks, $centroid, $center_lat, $center_lng, $zoom, $scale, $image_px)
+{
+    if (empty($marks) || !function_exists('imagecreatefromstring') || !function_exists('imagepng')) {
+        return $png;
+    }
+
+    $img = @imagecreatefromstring($png);
+    if (!$img) {
+        return $png;
+    }
+
+    imagealphablending($img, true);
+
+    $w = imagesx($img);
+    $h = imagesy($img);
+
+    $white = imagecolorallocate($img, 255, 255, 255);
+    $gold  = imagecolorallocate($img, 212, 163, 56);
+    $navy  = imagecolorallocate($img, 36, 51, 87);
+
+    $c = gxf_latlng_to_pixel($centroid[0], $centroid[1], $center_lat, $center_lng, $zoom, $scale, $image_px);
+
+    $font_file    = gxf_find_label_font();
+    $gd_info      = function_exists('gd_info') ? gd_info() : [];
+    $has_freetype = !empty($gd_info['FreeType Support']);
+
+    $use_ttf = $font_file !== ''
+        && $has_freetype
+        && function_exists('imagettftext')
+        && function_exists('imagettfbbox');
+
+    if ($use_ttf) {
+        error_log('GXF Static Maps: using font ' . $font_file);
+    } elseif (!$has_freetype) {
+        error_log('GXF Static Maps: GD has no FreeType support, so DM Sans cannot be used. Ask your host to enable it.');
+    } else {
+        error_log('GXF Static Maps: DM Sans could not be loaded, using the built-in font. See the earlier "Google Font download failed" log line.');
+    }
+
+    foreach ($marks as $mark) {
+        list($x, $y) = gxf_latlng_to_pixel($mark['lat'], $mark['lng'], $center_lat, $center_lng, $zoom, $scale, $image_px);
+
+        // Circle: white ring with gold centre (same look as the on-page map)
+        imagefilledellipse($img, (int) $x, (int) $y, 30, 30, $white);
+        imagefilledellipse($img, (int) $x, (int) $y, 20, 20, $gold);
+
+        // Label: white pill, no border, 24px radius (capped at half the height), navy text.
+        // The pill is drawn 4x larger and scaled back down so its edges are smooth.
+        $text = $mark['label'];
+        $ss   = 4;  // supersampling factor
+        $pad  = 16; // horizontal padding inside the pill (px)
+
+        if ($use_ttf) {
+            // DM Sans. $font_px is the height of the text line in the final image.
+            $font_px  = 24;
+            $ref      = imagettfbbox(100, 0, $font_file, 'Hg');
+            $ref_h    = max(1, $ref[1] - $ref[7]);
+            $size_big = 100 * ($font_px * $ss) / $ref_h;
+            $ratio    = $size_big / 100;
+            $asc      = -$ref[7] * $ratio;
+            $desc     = $ref[1] * $ratio;
+            $tb       = imagettfbbox($size_big, 0, $font_file, $text);
+
+            $lw = (int) ceil(($tb[2] - $tb[0]) / $ss + $pad * 2);
+            $lh = (int) ceil($font_px + 20);
+        } else {
+            // Built-in GD font, enlarged
+            $font       = 5;   // GD built-in font 1 (smallest) to 5 (largest)
+            $text_scale = 1.5; // size multiplier
+            $tw         = imagefontwidth($font) * strlen($text) + 8;
+            $th         = imagefontheight($font) + 6;
+
+            $lw = (int) ceil($tw * $text_scale + $pad * 2);
+            $lh = (int) ceil($th * $text_scale);
+        }
+
+        $radius = min(24, $lh / 2);
+
+        // Push the label away from the lot centre, like the on-page map
+        $dx  = $x - $c[0];
+        $dy  = $y - $c[1];
+        $len = hypot($dx, $dy) ?: 1;
+
+        $lx = $x + ($dx / $len) * ($lw / 2 + 26) - $lw / 2;
+        $ly = $y + ($dy / $len) * ($lh / 2 + 26) - $lh / 2;
+
+        $lx = (int) max(6, min($w - $lw - 6, $lx));
+        $ly = (int) max(6, min($h - $lh - 6, $ly));
+
+        // Copy the map area under the label, enlarge it, draw the pill + text, shrink it back
+        $region = imagecreatetruecolor($lw, $lh);
+        imagecopy($region, $img, 0, 0, $lx, $ly, $lw, $lh);
+
+        $bw  = $lw * $ss;
+        $bh  = $lh * $ss;
+        $big = imagecreatetruecolor($bw, $bh);
+        imagecopyresampled($big, $region, 0, 0, 0, 0, $bw, $bh, $lw, $lh);
+
+        $big_white = imagecolorallocate($big, 255, 255, 255);
+        $r  = (int) round($radius * $ss);
+        $d  = $r * 2;
+
+        imagefilledrectangle($big, $r, 0, $bw - $r - 1, $bh - 1, $big_white);
+        imagefilledrectangle($big, 0, $r, $bw - 1, $bh - $r - 1, $big_white);
+        imagefilledellipse($big, $r, $r, $d, $d, $big_white);
+        imagefilledellipse($big, $bw - $r - 1, $r, $d, $d, $big_white);
+        imagefilledellipse($big, $r, $bh - $r - 1, $d, $d, $big_white);
+        imagefilledellipse($big, $bw - $r - 1, $bh - $r - 1, $d, $d, $big_white);
+
+        if ($use_ttf) {
+            $big_navy = imagecolorallocate($big, 36, 51, 87);
+            $baseline = (int) round($bh / 2 + ($asc - $desc) / 2);
+
+            imagettftext($big, $size_big, 0, (int) round($pad * $ss - $tb[0]), $baseline, $big_navy, $font_file, $text);
+        } else {
+            $tmp = imagecreatetruecolor($tw, $th);
+            imagefill($tmp, 0, 0, imagecolorallocate($tmp, 255, 255, 255));
+            imagestring($tmp, $font, 4, 3, $text, imagecolorallocate($tmp, 36, 51, 87));
+            imagecopyresized($big, $tmp, $pad * $ss, 0, 0, 0, (int) round($tw * $text_scale * $ss), (int) round($th * $text_scale * $ss), $tw, $th);
+            imagedestroy($tmp);
+        }
+
+        imagecopyresampled($region, $big, 0, 0, 0, 0, $lw, $lh, $bw, $bh);
+        imagecopy($img, $region, $lx, $ly, 0, 0, $lw, $lh);
+
+        imagedestroy($big);
+        imagedestroy($region);
+    }
+
+    ob_start();
+    imagepng($img);
+    $out = ob_get_clean();
+    imagedestroy($img);
+
+    return $out ?: $png;
+}
+
+function gxf_property_check_generate_lot_image($geometry_json, $setback_json = '', $slope_json = '')
+{
+    if (!defined('GOOGLE_MAPS_API_KEY') || empty(GOOGLE_MAPS_API_KEY)) {
+        error_log('GXF Static Maps: Google Maps API key is missing.');
+        return '';
+    }
+
+    if (empty($geometry_json)) {
+        error_log('GXF Static Maps: Geometry is empty.');
+        return '';
+    }
+
+    $geometry = json_decode($geometry_json, true);
+
+    if (json_last_error() !== JSON_ERROR_NONE) {
+        error_log('GXF Static Maps: Invalid geometry JSON - ' . json_last_error_msg());
+        return '';
+    }
+
+    if (empty($geometry['rings'][0]) || !is_array($geometry['rings'][0])) {
+        error_log('GXF Static Maps: No polygon rings found.');
+        return '';
+    }
+
+    $scale    = 2;
+    $size     = 640;
+    $image_px = $size * $scale;
+
+    // ---- Lot polygon ------------------------------------------------
+    $coordinates = [];
+    $lat_total = 0;
+    $lng_total = 0;
+    $count = 0;
+    $min_lat = $min_lng = INF;
+    $max_lat = $max_lng = -INF;
+
+    foreach ($geometry['rings'][0] as $point) {
+        if (!is_array($point) || !isset($point[0], $point[1]) || !is_numeric($point[0]) || !is_numeric($point[1])) {
+            continue;
+        }
+
+        $lng = (float) $point[0];
+        $lat = (float) $point[1];
+
+        if ($lng < -180 || $lng > 180 || $lat < -90 || $lat > 90) {
+            continue;
+        }
+
+        $coordinates[] = round($lat, 7) . ',' . round($lng, 7);
+        $lat_total += $lat;
+        $lng_total += $lng;
+        $count++;
+
+        $min_lat = min($min_lat, $lat);
+        $max_lat = max($max_lat, $lat);
+        $min_lng = min($min_lng, $lng);
+        $max_lng = max($max_lng, $lng);
+    }
+
+    if ($count < 3) {
+        error_log('GXF Static Maps: Not enough valid polygon coordinates. Count: ' . $count);
+        return '';
+    }
+
+    // Average of the lot's corners (used to push the High/Low labels away from the lot)
+    $centroid = [$lat_total / $count, $lng_total / $count];
+
+    $paths       = [];
+    $slope_marks = [];
+
+    // White outline + translucent fill (same as the on-page map)
+    $paths[] = 'color:0xffffffff|weight:3|fillcolor:0xffffff40|' . implode('|', $coordinates);
+
+    // ---- Setback (dashed blue) --------------------------------------
+    if (!empty($setback_json)) {
+        $setback = json_decode($setback_json, true);
+
+        if (is_array($setback) && count($setback) >= 3) {
+            $setback_points = [];
+
+            foreach ($setback as $p) {
+                if (isset($p['lat'], $p['lng']) && is_numeric($p['lat']) && is_numeric($p['lng'])) {
+                    $setback_points[] = [(float) $p['lat'], (float) $p['lng']];
+                }
+            }
+
+            if (count($setback_points) >= 3) {
+                $paths = array_merge(
+                    $paths,
+                    gxf_dashed_paths($setback_points, 'color:0x29a3ffff|weight:2')
+                );
+            }
+        }
+    }
+
+    // ---- Slope arrow (green); circles + labels are drawn after download ----
+    if (!empty($slope_json)) {
+        $slope = json_decode($slope_json, true);
+
+        if (
+            is_array($slope) &&
+            isset($slope['highest']['lat'], $slope['highest']['lng'], $slope['lowest']['lat'], $slope['lowest']['lng'])
+        ) {
+            $from = [(float) $slope['highest']['lat'], (float) $slope['highest']['lng']];
+            $to   = [(float) $slope['lowest']['lat'],  (float) $slope['lowest']['lng']];
+
+            list($dx, $dy) = gxf_delta_meters($from, $to);
+            $dist = hypot($dx, $dy);
+
+            if ($dist > 1) {
+                $ux = $dx / $dist;
+                $uy = $dy / $dist;
+
+                // Inset the arrow, same logic as insetSlopeLine() in JS
+                $padding = min(5, $dist * 0.2);
+
+                $start = gxf_offset_latlng($from[0], $from[1], $ux * $padding, $uy * $padding);
+                $tip   = gxf_offset_latlng($to[0], $to[1], -$ux * $padding, -$uy * $padding);
+
+                // Arrowhead: ~3 m long, base set back from the tip
+                $head_len  = min(3, $dist * 0.25);
+                $head_half = $head_len / 2;
+                $px = -$uy; // perpendicular
+                $py = $ux;
+
+                $base  = gxf_offset_latlng($tip[0], $tip[1], -$ux * $head_len, -$uy * $head_len);
+                $left  = gxf_offset_latlng($base[0], $base[1], $px * $head_half, $py * $head_half);
+                $right = gxf_offset_latlng($base[0], $base[1], -$px * $head_half, -$py * $head_half);
+
+                $fmt = function ($p) {
+                    return round($p[0], 7) . ',' . round($p[1], 7);
+                };
+
+                // Shaft
+                $paths[] = 'color:0x43d729ff|weight:3|' . $fmt($start) . '|' . $fmt($base);
+
+                // Filled arrowhead (closed triangle)
+                $paths[] = 'color:0x43d729ff|weight:1|fillcolor:0x43d729ff|'
+                    . $fmt($tip) . '|' . $fmt($left) . '|' . $fmt($right) . '|' . $fmt($tip);
+
+                // High / Low points for the GD overlay
+                $high_elev = isset($slope['highest']['elevation']) ? (float) $slope['highest']['elevation'] : null;
+                $low_elev  = isset($slope['lowest']['elevation']) ? (float) $slope['lowest']['elevation'] : null;
+
+                $slope_marks[] = [
+                    'lat'   => $from[0],
+                    'lng'   => $from[1],
+                    'label' => 'High' . ($high_elev !== null ? ' ' . number_format($high_elev, 2) . ' m' : ''),
+                ];
+                $slope_marks[] = [
+                    'lat'   => $to[0],
+                    'lng'   => $to[1],
+                    'label' => 'Low' . ($low_elev !== null ? ' ' . number_format($low_elev, 2) . ' m' : ''),
+                ];
+            }
+        }
+    }
+
+    // ---- Fit the map to the lot so it isn't zoomed out too far ------
+    foreach ($slope_marks as $m) {
+        $min_lat = min($min_lat, $m['lat']);
+        $max_lat = max($max_lat, $m['lat']);
+        $min_lng = min($min_lng, $m['lng']);
+        $max_lng = max($max_lng, $m['lng']);
+    }
+
+    $center_lat = ($min_lat + $max_lat) / 2;
+    $center_lng = ($min_lng + $max_lng) / 2;
+    $center     = $center_lat . ',' . $center_lng;
+
+    $fill     = 0.6; // the lot may fill up to 60% of the image, leaving room for the labels
+    $min_zoom = 16;
+    $max_zoom = 20;  // closer than this often has no satellite imagery
+    $zoom     = $min_zoom;
+
+    for ($z = $max_zoom; $z >= $min_zoom; $z--) {
+        $nw = gxf_latlng_to_pixel($max_lat, $min_lng, $center_lat, $center_lng, $z, 1, 0);
+        $se = gxf_latlng_to_pixel($min_lat, $max_lng, $center_lat, $center_lng, $z, 1, 0);
+
+        if (abs($se[0] - $nw[0]) <= $size * $fill && abs($se[1] - $nw[1]) <= $size * $fill) {
+            $zoom = $z;
+            break;
+        }
+    }
+
+    // ---- Build URL (multiple path= params, so no add_query_arg) -----
+    $query = http_build_query([
+        'center'  => $center,
+        'zoom'    => $zoom,
+        'size'    => $size . 'x' . $size,
+        'scale'   => $scale,
+        'maptype' => 'satellite',
+        'key'     => GOOGLE_MAPS_API_KEY,
+    ]);
+
+    foreach ($paths as $p) {
+        $query .= '&path=' . rawurlencode($p);
+    }
+
+    $url = 'https://maps.googleapis.com/maps/api/staticmap?' . $query;
+
+    // Static Maps URL limit is 16,384 chars. If dashes push us over, fall back to polygon only.
+    if (strlen($url) > 16000) {
+        error_log('GXF Static Maps: URL too long (' . strlen($url) . '), dropping overlays.');
+        $url = add_query_arg([
+            'center'  => $center,
+            'zoom'    => $zoom,
+            'size'    => $size . 'x' . $size,
+            'scale'   => $scale,
+            'maptype' => 'satellite',
+            'path'    => $paths[0],
+            'key'     => GOOGLE_MAPS_API_KEY,
+        ], 'https://maps.googleapis.com/maps/api/staticmap');
+    }
+
+    $response = wp_remote_get($url, ['timeout' => 25]);
+
+    if (is_wp_error($response)) {
+        error_log('GXF lot image error: ' . $response->get_error_message());
+        return '';
+    }
+
+    $status       = wp_remote_retrieve_response_code($response);
+    $body         = wp_remote_retrieve_body($response);
+    $content_type = wp_remote_retrieve_header($response, 'content-type');
+
+    if ($status !== 200 || empty($body) || strpos((string) $content_type, 'image/') !== 0) {
+        error_log('GXF Static Maps HTTP Status: ' . $status);
+        error_log('GXF Static Maps Content-Type: ' . $content_type);
+        error_log('GXF Static Maps Response: ' . substr($body, 0, 1000));
+        return '';
+    }
+
+    // Draw the High/Low circles and elevation labels on top of the map
+    if (!empty($slope_marks)) {
+        $body = gxf_overlay_slope_marks(
+            $body,
+            $slope_marks,
+            $centroid,
+            $center_lat,
+            $center_lng,
+            $zoom,
+            $scale,
+            $image_px
+        );
+    }
+
+    if (strlen($body) > 5 * 1024 * 1024) {
+        error_log('GXF lot image exceeds the 5MB limit.');
+        return '';
+    }
+
+    return 'data:image/png;base64,' . base64_encode($body);
+}
+
+/**  Send Property Check Report */
 function property_check_send_report()
 {
-
     $attachments = [];
     $has_valid_upload = false;
+    $screenshot_path = '';
 
     // Verify nonce before processing uploads.
     if (
         !isset($_POST['property_check_nonce']) ||
         !wp_verify_nonce(
-            $_POST['property_check_nonce'],
+            sanitize_text_field(wp_unslash($_POST['property_check_nonce'])),
             'property_check_form'
         )
     ) {
@@ -247,6 +944,7 @@ function property_check_send_report()
             'message' => 'Security check failed. Please refresh the page and try again.'
         ]);
     }
+
     if (
         isset($_FILES['property_file']) &&
         !empty($_FILES['property_file']['name']) &&
@@ -302,6 +1000,79 @@ function property_check_send_report()
         $has_valid_upload = true;
     }
 
+    // Map overlay data from the form
+    $geometry_json = isset($_POST['property_lot_geometry'])
+        ? wp_unslash($_POST['property_lot_geometry'])
+        : '';
+
+    $setback_json = isset($_POST['property_lot_setback_path'])
+        ? wp_unslash($_POST['property_lot_setback_path'])
+        : '';
+
+    $slope_json = isset($_POST['property_lot_slope_data'])
+        ? wp_unslash($_POST['property_lot_slope_data'])
+        : '';
+
+    error_log('Property geometry received: ' . (!empty($geometry_json) ? 'YES' : 'NO'));
+    error_log('Setback received: ' . (!empty($setback_json) ? 'YES' : 'NO'));
+    error_log('Slope received: ' . (!empty($slope_json) ? 'YES' : 'NO'));
+
+    // Full overlay image (polygon + setback + slope arrow)
+    $lot_image = gxf_property_check_generate_lot_image(
+        $geometry_json,
+        $setback_json,
+        $slope_json
+    );
+
+    // Fallback: polygon only
+    if (empty($lot_image) && !empty($geometry_json)) {
+        $lot_image = gxf_property_check_generate_lot_image($geometry_json);
+    }
+
+    error_log('Google Static Maps image generated: ' . (!empty($lot_image) ? 'YES' : 'NO'));
+
+    if (
+        $lot_image &&
+        preg_match('/^data:image\/png;base64,/', $lot_image)
+    ) {
+        $image_data = base64_decode(
+            substr($lot_image, strpos($lot_image, ',') + 1),
+            true
+        );
+
+        if (
+            $image_data !== false &&
+            strlen($image_data) <= 5 * 1024 * 1024 &&
+            getimagesizefromstring($image_data) !== false
+        ) {
+            $filename = 'property-lot-map-' . wp_generate_password(8, false, false) . '.png';
+
+            $upload_result = wp_upload_bits(
+                $filename,
+                null,
+                $image_data
+            );
+
+            if (empty($upload_result['error']) && !empty($upload_result['file'])) {
+                $screenshot_path = $upload_result['file'];
+
+                if (file_exists($screenshot_path) && is_readable($screenshot_path)) {
+                    $attachments[] = $screenshot_path;
+                    error_log('GXF EMAIL: Map saved successfully: ' . $screenshot_path);
+                } else {
+                    error_log('GXF EMAIL: Saved map file is missing or unreadable.');
+                    $screenshot_path = '';
+                }
+            } else {
+                error_log('GXF EMAIL: Map upload failed: ' . ($upload_result['error'] ?? 'Unknown error'));
+            }
+        } else {
+            error_log('GXF EMAIL: Map image data is invalid.');
+        }
+    }
+
+    error_log('Property map attachment added: ' . ($screenshot_path ? 'YES' : 'NO'));
+
     // Customer options
     $owner = isset($_POST['owner'])
         ? sanitize_text_field(wp_unslash($_POST['owner']))
@@ -324,17 +1095,13 @@ function property_check_send_report()
         ? sanitize_email(wp_unslash($_POST['email']))
         : '';
 
-    // --Property information ----------------
+    // Property information
     $property_address = isset($_POST['property_address'])
         ? sanitize_text_field(wp_unslash($_POST['property_address']))
         : '';
 
     $zoning_code = isset($_POST['zoning_code'])
         ? sanitize_text_field(wp_unslash($_POST['zoning_code']))
-        : '';
-
-    $lot_size = isset($_POST['actual_lot_size'])
-        ? sanitize_text_field(wp_unslash($_POST['actual_lot_size']))
         : '';
 
     $min_lot_size = isset($_POST['min_lot_size'])
@@ -361,6 +1128,16 @@ function property_check_send_report()
         ? sanitize_text_field(wp_unslash($_POST['epi_heritage']))
         : '';
 
+    // Set by the form when the NSW lookup failed
+    $data_unavailable = isset($_POST['property_data_status'])
+        && sanitize_text_field(wp_unslash($_POST['property_data_status'])) === 'unavailable';
+
+    // NSW lookup failed: every NSW-sourced value is reported as N/A
+    if ($data_unavailable) {
+        $lga = $zoning_code = $min_lot_size = $bushfire = $flood = $state_heritage = $epi_heritage = '';
+        $slope_json = '';
+    }
+
     if (!$name || !$phone || !$email) {
         wp_send_json_error([
             'message' => 'Please provide your name, phone number and email.'
@@ -378,7 +1155,6 @@ function property_check_send_report()
             'message' => 'Property address is missing. Please run the property check again.'
         ]);
     }
-
 
     $owner_points = [
         'I own it' => 30,
@@ -401,24 +1177,23 @@ function property_check_send_report()
         $priority_score += 10;
     }
 
-    // if ($priority_score >= 75) {
-    //     $priority = 'Very High';
-    // } elseif ($priority_score >= 50) {
-    //     $priority = 'High';
-    // } else {
-    //     $priority = 'Medium';
-    // }
+    // Same thresholds as the JavaScript calculatePriority()
+    $priority = $priority_score >= 75
+        ? 'Very High'
+        : ($priority_score >= 50 ? 'High' : 'Medium');
 
-    $priority = 'Low';
-
-    $to = 'lead.nextgengrannyflats@gmail.com';
-    // $to = 'christopher.bj.hidalgo@gmail.com';
-    $subject = 'Property Check Report - ' . $property_address;
+    $to = GXF_LEAD_EMAIL;
+    $subject = ($data_unavailable ? '[Manual check needed] ' : '') . 'Property Check Report - ' . $property_address;
 
     // Build email
     $message = '';
 
     $message .= "PROPERTY CHECK REPORT\n\n";
+
+    if ($data_unavailable) {
+        $message .= "NOTE: NSW property data could not be loaded when this form was submitted.\n";
+        $message .= "Zoning, lot size, hazards, heritage and the aerial map are missing. Please check this property manually.\n\n";
+    }
 
     $message .= "CUSTOMER DETAILS\n";
     $message .= "Full Name: " . $name . "\n";
@@ -434,32 +1209,49 @@ function property_check_send_report()
     $message .= "PLANNING INFORMATION\n";
     $message .= "Zoning Code: " . ($zoning_code ?: 'N/A') . "\n";
     $message .= "Lot Size: " . ($min_lot_size ?: 'N/A') . "\n\n";
-    // $message .= "Actual Lot Size: " . ($lot_size ?: 'N/A') . "\n";
+
+    // Site slope (the map marks these as H and L)
+    // $slope_data = !empty($slope_json) ? json_decode($slope_json, true) : null;
+
+    // if (
+    //     is_array($slope_data) &&
+    //     isset($slope_data['fall'], $slope_data['highest']['elevation'], $slope_data['lowest']['elevation'])
+    // ) {
+    //     $message .= "SITE SLOPE\n";
+    //     $message .= "Highest point: " . number_format((float) $slope_data['highest']['elevation'], 2) . " m\n";
+    //     $message .= "Lowest point: " . number_format((float) $slope_data['lowest']['elevation'], 2) . " m\n";
+    //     $message .= "Indicative fall: " . number_format((float) $slope_data['fall'], 2) . " m\n\n";
+    // }
 
     $message .= "HAZARDS\n";
     $message .= "Bushfire: " . ($bushfire ?: 'N/A') . "\n";
     $message .= "Flood: " . ($flood ?: 'N/A') . "\n\n";
 
     $message .= "HERITAGE\n";
-    $message .= "State Heritage: " . ($state_heritage ?: 'No') . "\n";
-    $message .= "EPI Heritage: " . ($epi_heritage ?: 'No') . "\n\n";
+    $message .= "State Heritage: " . ($state_heritage ?: 'N/A') . "\n";
+    $message .= "EPI Heritage: " . ($epi_heritage ?: 'N/A') . "\n\n";
 
     $message .= "SOURCE\n";
     $message .= "NSW Planning Portal\n\n";
 
     $message .= "Priority: " . strtoupper($priority) . "\n";
 
-    $odoo_data = [
-        'contact_name' => $name,
-        'email_from'   => $email,
-        'phone'        => $phone,
-    ];
-
     $headers = [
         'Content-Type: text/plain; charset=UTF-8',
         'Reply-To: ' . $name . ' <' . $email . '>',
     ];
 
+    error_log('GXF EMAIL: Recipient: ' . $to);
+    error_log('GXF EMAIL: Attachment count: ' . count($attachments));
+
+    foreach ($attachments as $attachment) {
+        error_log(
+            'GXF EMAIL ATTACHMENT: ' . $attachment .
+                ' | Exists: ' . (file_exists($attachment) ? 'YES' : 'NO') .
+                ' | Readable: ' . (is_readable($attachment) ? 'YES' : 'NO') .
+                ' | Size: ' . (file_exists($attachment) ? filesize($attachment) : 0)
+        );
+    }
 
     $sent = wp_mail(
         $to,
@@ -468,6 +1260,13 @@ function property_check_send_report()
         $headers,
         $attachments
     );
+
+    error_log('GXF EMAIL RESULT: ' . ($sent ? 'SUCCESS' : 'FAILED'));
+
+    // Remove the generated map image from the uploads folder once emailed
+    if ($screenshot_path && file_exists($screenshot_path)) {
+        wp_delete_file($screenshot_path);
+    }
 
     if (!$sent) {
         error_log('Property Check: Lead email failed for ' . $email);
