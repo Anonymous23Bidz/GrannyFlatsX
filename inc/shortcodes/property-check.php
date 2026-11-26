@@ -215,7 +215,7 @@ function property_check_form_shortcode()
                                 Report on its way
                             </div>
                             <p class="gfx-done-body">
-                                We'll get it touch with you.<br>
+                                We'll get in touch with you.<br>
                                 <a href="tel:1300950764"><strong>1300 950 764</strong></a>
                             </p>
                         </div>
@@ -925,6 +925,139 @@ function gxf_property_check_generate_lot_image($geometry_json, $setback_json = '
     return 'data:image/png;base64,' . base64_encode($body);
 }
 
+function gxf_pdf_text($s)
+{
+    // FPDF uses Windows-1252, so convert from UTF-8 (keeps characters like ² working)
+    $out = @iconv('UTF-8', 'windows-1252//TRANSLIT', (string) $s);
+    return $out !== false ? $out : (string) $s;
+}
+
+function gxf_generate_property_pdf(array $d, $map_path = '')
+{
+    $fpdf = get_stylesheet_directory() . '/lib/fpdf/fpdf.php';
+    if (!file_exists($fpdf)) {
+        error_log('GXF PDF: fpdf.php not found at ' . $fpdf);
+        return '';
+    }
+    require_once $fpdf;
+
+    $pdf = new FPDF('P', 'mm', 'A4');
+    $pdf->SetAutoPageBreak(false); // force a single page
+    $pdf->AddPage();
+
+    // Brand colours
+    $blue = [42, 50, 75];    // #2A324B
+    $gold = [217, 169, 22];  // #D9A916
+
+    // Header band (blue) with gold accent stripe
+    $pdf->SetFillColor($blue[0], $blue[1], $blue[2]);
+    $pdf->Rect(0, 0, 210, 28, 'F');
+    $pdf->SetFillColor($gold[0], $gold[1], $gold[2]);
+    $pdf->Rect(0, 28, 210, 1.5, 'F');
+
+    $pdf->SetTextColor(255, 255, 255);
+    $pdf->SetFont('Helvetica', 'B', 20);
+    $pdf->SetXY(15, 8);
+    $pdf->Cell(0, 8, gxf_pdf_text('Property Check Report'), 0, 1);
+    $pdf->SetFont('Helvetica', '', 10);
+    $pdf->SetX(15);
+    $pdf->Cell(0, 6, gxf_pdf_text('Prepared by Granny Flats X  |  ' . date('j F Y')), 0, 1);
+
+    $pdf->SetLeftMargin(15);
+    $pdf->SetY(37);
+
+    $section = function ($title, array $rows) use ($pdf, $blue, $gold) {
+        $pdf->SetX(15);
+        $pdf->SetFont('Helvetica', 'B', 11);
+        $pdf->SetTextColor($gold[0], $gold[1], $gold[2]);
+        $pdf->Cell(0, 7, gxf_pdf_text(strtoupper($title)), 0, 1);
+        $pdf->SetDrawColor($gold[0], $gold[1], $gold[2]);
+        $pdf->SetLineWidth(0.3);
+        $pdf->Line(15, $pdf->GetY(), 195, $pdf->GetY());
+        $pdf->Ln(1.5);
+
+        foreach ($rows as $label => $value) {
+            $pdf->SetX(15);
+            $pdf->SetFont('Helvetica', 'B', 9);
+            $pdf->SetTextColor($blue[0], $blue[1], $blue[2]);
+            $pdf->Cell(45, 6, gxf_pdf_text($label), 0, 0);
+            $pdf->SetFont('Helvetica', '', 10);
+            $pdf->SetTextColor(60, 60, 60);
+            $pdf->MultiCell(0, 6, gxf_pdf_text($value !== '' ? $value : 'N/A'), 0, 'L');
+        }
+        $pdf->Ln(3);
+    };
+
+    $section('Customer details', [
+        'Full name'  => $d['name'],
+        'Phone'      => $d['phone'],
+        'Email'      => $d['email'],
+        'Ownership'  => $d['owner'],
+        'Start time' => $d['timing'],
+    ]);
+
+    $section('Property & planning', [
+        'Address'     => $d['address'],
+        'LGA'         => $d['lga'],
+        'Zoning code' => $d['zoning_code'],
+        'Lot size'    => $d['lot_size'],
+    ]);
+
+    $section('Hazards & heritage', [
+        'Bushfire'       => $d['bushfire'],
+        'Flood'          => $d['flood'],
+        'State heritage' => $d['state_heritage'],
+        'EPI heritage'   => $d['epi_heritage'],
+    ]);
+
+    // Disclaimer sits at a fixed position at the bottom of the page
+    $disclaimer_y = 268;
+
+    // Aerial map: sized to whatever space is left above the disclaimer
+    if ($map_path && is_readable($map_path)) {
+        $space    = $disclaimer_y - 4 - ($pdf->GetY() + 8);
+        $map_size = min(100, $space);
+
+        if ($map_size >= 40) {
+            $pdf->SetX(15);
+            $pdf->SetFont('Helvetica', 'B', 11);
+            $pdf->SetTextColor($gold[0], $gold[1], $gold[2]);
+            $pdf->Cell(0, 7, 'AERIAL VIEW', 0, 1);
+            $pdf->Image($map_path, 15, $pdf->GetY() + 1, $map_size, $map_size, 'PNG');
+        }
+    }
+
+    // Disclaimer
+    $pdf->SetDrawColor($gold[0], $gold[1], $gold[2]);
+    $pdf->Line(15, $disclaimer_y - 2, 195, $disclaimer_y - 2);
+    $pdf->SetXY(15, $disclaimer_y);
+    $pdf->SetFont('Helvetica', '', 8);
+    $pdf->SetTextColor(110, 110, 110);
+    $pdf->MultiCell(180, 4, gxf_pdf_text(
+        'Source: NSW Planning Portal. This report is indicative only and does not constitute planning approval or replace a formal planning certificate, '
+            . 'site survey or detailed site assessment. Granny Flats X is a registered business name of Bluewood Homes NSW Pty Ltd. '
+            . 'ABN 54 647 631 043 | Builder Licence No. 366254C | 1300 950 764'
+    ), 0, 'L');
+
+    $dir = get_temp_dir();
+    if (!wp_is_writable($dir)) {
+        $upload = wp_upload_dir();
+        $dir    = trailingslashit($upload['basedir']);
+        error_log('GXF PDF: temp dir not writable, using uploads dir.');
+    }
+
+    $path = trailingslashit($dir) . wp_unique_filename($dir, 'Property-Report-' . wp_generate_password(6, false, false) . '.pdf');
+    $pdf->Output('F', $path);
+
+    if (!file_exists($path)) {
+        error_log('GXF PDF: failed to write PDF to ' . $path);
+        return '';
+    }
+
+    error_log('GXF PDF: created ' . $path . ' (' . filesize($path) . ' bytes)');
+    return $path;
+}
+
 /**  Send Property Check Report */
 function property_check_send_report()
 {
@@ -1057,7 +1190,6 @@ function property_check_send_report()
                 $screenshot_path = $upload_result['file'];
 
                 if (file_exists($screenshot_path) && is_readable($screenshot_path)) {
-                    $attachments[] = $screenshot_path;
                     error_log('GXF EMAIL: Map saved successfully: ' . $screenshot_path);
                 } else {
                     error_log('GXF EMAIL: Saved map file is missing or unreadable.');
@@ -1182,9 +1314,33 @@ function property_check_send_report()
         ? 'Very High'
         : ($priority_score >= 50 ? 'High' : 'Medium');
 
+    // Shown instead of N/A when the NSW lookup failed
+    $nsw_missing = 'Unable to retrieve from the NSW Planning Portal. Our team will check this manually.';
+
+    // Generate the PDF once, then attach it to both the lead and customer emails
+    $pdf_path = gxf_generate_property_pdf([
+        'name'           => $name,
+        'phone'          => $phone,
+        'email'          => $email,
+        'owner'          => $owner,
+        'timing'         => $timing,
+        'address'        => $property_address,
+        'lga'            => $data_unavailable ? $nsw_missing : $lga,
+        'zoning_code'    => $data_unavailable ? $nsw_missing : $zoning_code,
+        'lot_size'       => $data_unavailable ? $nsw_missing : $min_lot_size,
+        'bushfire'       => $data_unavailable ? $nsw_missing : $bushfire,
+        'flood'          => $data_unavailable ? $nsw_missing : $flood,
+        'state_heritage' => $data_unavailable ? $nsw_missing : $state_heritage,
+        'epi_heritage'   => $data_unavailable ? $nsw_missing : $epi_heritage,
+    ], $screenshot_path);
+
+    if ($pdf_path) {
+        $attachments[] = $pdf_path; // admin gets the PDF too
+    }
+
     $to = GXF_LEAD_EMAIL;
     $subject = ($data_unavailable ? '[Manual check needed] ' : '') . 'Property Check Report - ' . $property_address;
-
+    $nsw_missing_lead = 'FAILED to fetch from NSW Planning Portal - check manually';
     // Build email
     $message = '';
 
@@ -1195,6 +1351,8 @@ function property_check_send_report()
         $message .= "Zoning, lot size, hazards, heritage and the aerial map are missing. Please check this property manually.\n\n";
     }
 
+    $na = $data_unavailable ? $nsw_missing_lead : 'N/A';
+
     $message .= "CUSTOMER DETAILS\n";
     $message .= "Full Name: " . $name . "\n";
     $message .= "Phone Number: " . $phone . "\n";
@@ -1204,32 +1362,19 @@ function property_check_send_report()
 
     $message .= "PROPERTY DETAILS\n";
     $message .= "Address: " . $property_address . "\n";
-    $message .= "LGA: " . ($lga ?: 'N/A') . "\n\n";
+    $message .= "LGA: " . ($lga ?: $na) . "\n\n";
 
     $message .= "PLANNING INFORMATION\n";
-    $message .= "Zoning Code: " . ($zoning_code ?: 'N/A') . "\n";
-    $message .= "Lot Size: " . ($min_lot_size ?: 'N/A') . "\n\n";
-
-    // Site slope (the map marks these as H and L)
-    // $slope_data = !empty($slope_json) ? json_decode($slope_json, true) : null;
-
-    // if (
-    //     is_array($slope_data) &&
-    //     isset($slope_data['fall'], $slope_data['highest']['elevation'], $slope_data['lowest']['elevation'])
-    // ) {
-    //     $message .= "SITE SLOPE\n";
-    //     $message .= "Highest point: " . number_format((float) $slope_data['highest']['elevation'], 2) . " m\n";
-    //     $message .= "Lowest point: " . number_format((float) $slope_data['lowest']['elevation'], 2) . " m\n";
-    //     $message .= "Indicative fall: " . number_format((float) $slope_data['fall'], 2) . " m\n\n";
-    // }
+    $message .= "Zoning Code: " . ($zoning_code ?: $na) . "\n";
+    $message .= "Lot Size: " . ($min_lot_size ?: $na) . "\n\n";
 
     $message .= "HAZARDS\n";
-    $message .= "Bushfire: " . ($bushfire ?: 'N/A') . "\n";
-    $message .= "Flood: " . ($flood ?: 'N/A') . "\n\n";
+    $message .= "Bushfire: " . ($bushfire ?: $na) . "\n";
+    $message .= "Flood: " . ($flood ?: $na) . "\n\n";
 
     $message .= "HERITAGE\n";
-    $message .= "State Heritage: " . ($state_heritage ?: 'N/A') . "\n";
-    $message .= "EPI Heritage: " . ($epi_heritage ?: 'N/A') . "\n\n";
+    $message .= "State Heritage: " . ($state_heritage ?: $na) . "\n";
+    $message .= "EPI Heritage: " . ($epi_heritage ?: $na) . "\n\n";
 
     $message .= "SOURCE\n";
     $message .= "NSW Planning Portal\n\n";
@@ -1263,13 +1408,16 @@ function property_check_send_report()
 
     error_log('GXF EMAIL RESULT: ' . ($sent ? 'SUCCESS' : 'FAILED'));
 
-    // Remove the generated map image from the uploads folder once emailed
-    if ($screenshot_path && file_exists($screenshot_path)) {
-        wp_delete_file($screenshot_path);
-    }
-
     if (!$sent) {
         error_log('Property Check: Lead email failed for ' . $email);
+
+        if ($pdf_path && file_exists($pdf_path)) {
+            wp_delete_file($pdf_path);
+        }
+        if ($screenshot_path && file_exists($screenshot_path)) {
+            wp_delete_file($screenshot_path);
+        }
+
         wp_send_json_error([
             'message' => 'The report could not be sent. Please try again or contact us directly.'
         ]);
@@ -1278,6 +1426,10 @@ function property_check_send_report()
     // Separate customer welcome email
     $customer_subject = 'Thank You for Your Enquiry - Granny Flats X';
 
+    $pdf_note = $pdf_path
+        ? '<p>We’ve attached a PDF summary of your property check for your records.</p>'
+        : '';
+
     $customer_message = '
     <!DOCTYPE html>
     <html>
@@ -1285,6 +1437,7 @@ function property_check_send_report()
     <div style="max-width:700px;margin:auto;">
     <p>Hi ' . esc_html($name) . ',</p>
     <p>Thank you for reaching out to Granny Flats X.</p>
+   ' . $pdf_note . '
     <p>I’ll be your dedicated consultant for your enquiry. I’ll give you a call shortly to learn about your project and your property. Before we speak, I’d like to introduce who we are and why homeowners across NSW choose us.</p>
     <h3 style="color:#26324b;">Why choose Granny Flats X?</h3>
     <ul>
@@ -1318,13 +1471,23 @@ function property_check_send_report()
         'Content-Type: text/html; charset=UTF-8',
     ];
 
+    $customer_attachments = $pdf_path ? [$pdf_path] : [];
+
     $customer_sent = wp_mail(
         $email,
         $customer_subject,
         $customer_message,
-        $customer_headers
+        $customer_headers,
+        $customer_attachments
     );
 
+    // Clean up temp files
+    if ($pdf_path && file_exists($pdf_path)) {
+        wp_delete_file($pdf_path);
+    }
+    if ($screenshot_path && file_exists($screenshot_path)) {
+        wp_delete_file($screenshot_path);
+    }
     if (!$customer_sent) {
         error_log('Property Check: Customer welcome email failed for ' . $email);
     }
