@@ -47,6 +47,46 @@ add_shortcode('get_acf', function ($atts) {
     return esc_html($data);
 });
 
+add_shortcode('acf_dimensions', function ($atts) {
+    $atts = shortcode_atts([
+        'width'   => '',
+        'length'  => '',
+        'suffix'  => ' mm',
+        'default' => 'N/A',
+        'post_id' => null,
+    ], $atts, 'acf_dimensions');
+
+    $post_id = !empty($atts['post_id']) ? $atts['post_id'] : null;
+
+    $get_value = function ($path) use ($post_id) {
+        if (empty($path)) {
+            return '';
+        }
+
+        $keys  = explode('.', $path);
+        $value = get_field(array_shift($keys), $post_id);
+
+        foreach ($keys as $key) {
+            if (is_array($value) && array_key_exists($key, $value)) {
+                $value = $value[$key];
+            } else {
+                return '';
+            }
+        }
+
+        return is_scalar($value) ? trim((string) $value) : '';
+    };
+
+    $w = $get_value($atts['width']);
+    $l = $get_value($atts['length']);
+
+    // If either one is missing, show N/A
+    if ($w === '' || $l === '') {
+        return esc_html($atts['default']);
+    }
+
+    return esc_html($w . $atts['suffix'] . ' x ' . $l . $atts['suffix']);
+});
 
 add_shortcode('acf_split', function ($atts) {
 
