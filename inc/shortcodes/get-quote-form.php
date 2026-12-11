@@ -49,7 +49,7 @@ function get_quote_form_shortcode()
                 <div class="get-quote-form-wrapper">
 
                     <h5 class="gqf-sub-heading">
-                        Lets start with your granny flat
+                        Let's start with your granny flat
                     </h5>
 
                     <p class="gqf-question">How many bedrooms?</p>

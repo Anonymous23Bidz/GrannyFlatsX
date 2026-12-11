@@ -49,3 +49,15 @@
         setInterval(updateReadingTime, 1000);
     });
 })();
+
+
+document.addEventListener('DOMContentLoaded', function () {
+    var grid = document.querySelector('.elementor-element-9e91852');
+    if (!grid) return;
+
+    var hasItems = grid.querySelector('.e-loop-item');
+    if (!hasItems) {
+        var section = grid.closest('.e-con');
+        if (section) section.style.display = 'none';
+    }
+});

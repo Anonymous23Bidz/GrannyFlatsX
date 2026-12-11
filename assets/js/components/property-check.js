@@ -33,6 +33,13 @@ if (!window.propertyCheckFormScriptLoaded) {
     const SUBMIT_TIMEOUT_MS = 30000;
     const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 
+    const FRONTAGE_SHARED_TOL_M = 0.6;
+    const BATTLEAXE_MAX_FRONTAGE_M = 6;
+    const BATTLEAXE_MIN_STRIP_M = 6;
+    const BODY_SQUARE_M = 12;
+    const FLAT_FALL_M = 0.3;
+    const FRONTAGE_COLOR = '#0a5cff';
+
     const nswCache = new Map();
 
     async function fetchJson(url, options, timeoutMs) {
@@ -133,7 +140,7 @@ if (!window.propertyCheckFormScriptLoaded) {
         return result;
     }
 
-    function getSetbackPath(paths, addr) {
+    function prepareLotPoly(paths) {
         const ring = paths[0].slice();
         const first = ring[0], last = ring[ring.length - 1];
         if (ring.length > 3 && first.lat === last.lat && first.lng === last.lng) ring.pop();
@@ -142,8 +149,16 @@ if (!window.propertyCheckFormScriptLoaded) {
         const proj = makeLocalProjection(ring);
         const poly = ring.map(proj.toXY);
         if (signedArea(poly) < 0) poly.reverse();
+        return { proj, poly };
+    }
 
-        const inner = buildSetbackPolygon(poly, findFrontEdge(poly, proj.toXY(addr)));
+    function getSetbackPath(paths, addr, frontIdx) {
+        const lot = prepareLotPoly(paths);
+        if (!lot) return null;
+        const { proj, poly } = lot;
+
+        const idx = Number.isInteger(frontIdx) ? frontIdx : findFrontEdge(poly, proj.toXY(addr));
+        const inner = buildSetbackPolygon(poly, idx);
         if (!inner) return null;
 
         const path = inner.map(proj.toLL);
@@ -161,15 +176,10 @@ if (!window.propertyCheckFormScriptLoaded) {
         return fall < 0.1 ? null : { highest, lowest, fall };
     }
 
-    function getLotSlope(elevationData) {
+    function getElevationPoints(elevationData) {
         const features = elevationData?.features || [];
 
-        if (!features.length) {
-            console.warn('No elevation features returned by NSW API.');
-            return null;
-        }
-
-        const heights = features.map((feature) => {
+        return features.map((feature) => {
             const attributes = feature.attributes || {};
             const geometry = feature.geometry || {};
             const key = Object.keys(attributes).find((k) => /^(elevation|elev|spotheight|spot_height|height|rl|ahd)$/i.test(k));
@@ -179,8 +189,17 @@ if (!window.propertyCheckFormScriptLoaded) {
 
             return [elevation, lng, lat].every(Number.isFinite) ? { elevation, lat, lng } : null;
         }).filter(Boolean);
+    }
 
-        return pickExtremes(heights);
+    function getLotSlope(elevationData) {
+        const points = getElevationPoints(elevationData);
+
+        if (!points.length) {
+            console.warn('No elevation features returned by NSW API.');
+            return null;
+        }
+
+        return pickExtremes(points);
     }
 
     function getLotSlopeFromGoogle(paths) {
@@ -237,6 +256,517 @@ if (!window.propertyCheckFormScriptLoaded) {
             spherical.computeOffset(to, padding, heading + 180).toJSON()
         ];
     }
+
+    function pointInPoly(pt, poly) {
+        let inside = false;
+        for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+            const a = poly[i], b = poly[j];
+            if ((a.y > pt.y) !== (b.y > pt.y) && pt.x < ((b.x - a.x) * (pt.y - a.y)) / (b.y - a.y) + a.x) inside = !inside;
+        }
+        return inside;
+    }
+
+    function distPointSeg(p, a, b) {
+        const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy;
+        const t = l2 ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)) : 0;
+        return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy));
+    }
+
+    const angleDiff = (a, b) => {
+        let d = a - b;
+        while (d > Math.PI) d -= 2 * Math.PI;
+        while (d < -Math.PI) d += 2 * Math.PI;
+        return Math.abs(d);
+    };
+
+    function bboxPolygon(rings, buffer) {
+        const pts = rings.flat();
+        const lngs = pts.map((p) => p[0]), lats = pts.map((p) => p[1]);
+        const x0 = Math.min(...lngs) - buffer, x1 = Math.max(...lngs) + buffer;
+        const y0 = Math.min(...lats) - buffer, y1 = Math.max(...lats) + buffer;
+        return { rings: [[[x0, y0], [x1, y0], [x1, y1], [x0, y1], [x0, y0]]], spatialReference: { wkid: 7844 } };
+    }
+
+    function lotAreaM2(rings) {
+        const proj = makeLocalProjection(rings[0].map((p) => ({ lng: p[0], lat: p[1] })));
+        const total = rings.reduce((sum, ring) =>
+            sum + signedArea(ring.map((p) => proj.toXY({ lng: p[0], lat: p[1] }))), 0);
+        return Math.abs(total);
+    }
+
+    function interiorPoint(poly) {
+        const a = signedArea(poly);
+        if (!a) return poly[0];
+
+        let cx = 0, cy = 0;
+        for (let i = 0; i < poly.length; i++) {
+            const p = poly[i], q = poly[(i + 1) % poly.length];
+            const f = p.x * q.y - q.x * p.y;
+            cx += (p.x + q.x) * f;
+            cy += (p.y + q.y) * f;
+        }
+        const c = { x: cx / (6 * a), y: cy / (6 * a) };
+        if (pointInPoly(c, poly)) return c;
+
+        const xs = [];
+        poly.forEach((p, i) => {
+            const q = poly[(i + 1) % poly.length];
+            if ((p.y > c.y) !== (q.y > c.y)) xs.push(p.x + ((c.y - p.y) * (q.x - p.x)) / (q.y - p.y));
+        });
+        xs.sort((m, n) => m - n);
+
+        let best = null;
+        for (let k = 0; k + 1 < xs.length; k += 2) {
+            if (!best || xs[k + 1] - xs[k] > best.w) best = { w: xs[k + 1] - xs[k], x: (xs[k] + xs[k + 1]) / 2 };
+        }
+        return best ? { x: best.x, y: c.y } : poly[0];
+    }
+
+    function analyseBoundary(poly, neighbourRings, addrXY) {
+        const segs = [];
+        neighbourRings.forEach((r) => r.forEach((p, i) => segs.push([p, r[(i + 1) % r.length]])));
+        if (!segs.length) return null;   // can't tell without neighbours
+
+        const edges = poly.map((p, i) => {
+            const q = poly[(i + 1) % poly.length];
+            const len = Math.hypot(q.x - p.x, q.y - p.y);
+            let shared = 1;
+
+            if (len > 0.01) {
+                const steps = Math.max(3, Math.ceil(len));
+                let hit = 0;
+                for (let s = 0; s <= steps; s++) {
+                    const t = s / steps;
+                    const pt = { x: p.x + (q.x - p.x) * t, y: p.y + (q.y - p.y) * t };
+                    if (segs.some(([a, b]) => distPointSeg(pt, a, b) <= FRONTAGE_SHARED_TOL_M)) hit++;
+                }
+                shared = hit / (steps + 1);
+            }
+
+            return { i, p, q, len, bearing: Math.atan2(q.y - p.y, q.x - p.x), road: len > 0.01 && shared < 0.25 };
+        });
+
+        const start = edges.findIndex((e) => !e.road);
+        if (start < 0 || !edges.some((e) => e.road)) return null;
+
+        const ordered = edges.slice(start + 1).concat(edges.slice(0, start + 1));
+        const sides = [];
+        let cur = null, prev = null;
+
+        ordered.forEach((e) => {
+            if (!e.road) { cur = null; prev = null; return; }
+            const turn = prev ? angleDiff(e.bearing, prev.bearing) : 0;
+
+            if (cur && turn < (40 * Math.PI) / 180) {
+                cur.edges.push(e);
+                cur.length += e.len;
+                prev = e;
+            } else if (cur && e.len < 5) {
+                // short splayed corner: skip
+            } else {
+                cur = { edges: [e], length: e.len };
+                sides.push(cur);
+                prev = e;
+            }
+        });
+
+        const long = sides.filter((s) => s.length >= 5);
+        const use = long.length ? long : sides;
+        if (!use.length) return null;
+
+        use.forEach((s) => { s.main = s.edges.reduce((a, b) => (b.len > a.len ? b : a)); });
+
+        const distToAddr = (s) => Math.hypot(
+            (s.main.p.x + s.main.q.x) / 2 - addrXY.x,
+            (s.main.p.y + s.main.q.y) / 2 - addrXY.y
+        );
+        const primary = use.slice().sort((a, b) => distToAddr(a) - distToAddr(b))[0];
+
+        return { sides: use, primary, frontIdx: primary.main.i };
+    }
+
+    function chordWidth(poly, o, d) {
+        const ts = [];
+        for (let i = 0; i < poly.length; i++) {
+            const a = poly[i], b = poly[(i + 1) % poly.length];
+            const ex = b.x - a.x, ey = b.y - a.y;
+            const den = d.x * ey - d.y * ex;
+            if (Math.abs(den) < 1e-9) continue;
+
+            const t = ((a.x - o.x) * ey - (a.y - o.y) * ex) / den;
+            const w = ((a.x - o.x) * d.y - (a.y - o.y) * d.x) / den;
+            if (w >= 0 && w < 1) ts.push(t);
+        }
+        ts.sort((m, n) => m - n);
+
+        for (let k = 0; k + 1 < ts.length; k += 2) {
+            if (ts[k] <= 0 && ts[k + 1] >= 0) return ts[k + 1] - ts[k];
+        }
+        return 0;
+    }
+
+    function analyseStrip(poly, edge) {
+        const len = Math.hypot(edge.q.x - edge.p.x, edge.q.y - edge.p.y);
+        const u = { x: (edge.q.x - edge.p.x) / len, y: (edge.q.y - edge.p.y) / len };
+        const v = { x: -u.y, y: u.x };   // inward, because the polygon is counter-clockwise
+        const mid = { x: (edge.p.x + edge.q.x) / 2, y: (edge.p.y + edge.q.y) / 2 };
+        const at = (d) => ({ x: mid.x + v.x * d, y: mid.y + v.y * d });
+
+        const w0 = chordWidth(poly, at(0.5), u);
+        if (w0 <= 0) return { u, v, mid, frontWidth: 0, minWidth: 0, widened: false, length: 0 };
+
+        const limit = Math.max(w0 * 1.6, w0 + 2);
+        let minW = w0, widened = false, length = 0;
+
+        for (let d = 0.5; d <= 80; d += 0.5) {
+            const w = chordWidth(poly, at(d), u);
+            if (w <= 0) break;
+            if (w > limit) { widened = true; length = d; break; }
+            minW = Math.min(minW, w);
+        }
+
+        return { u, v, mid, frontWidth: w0, minWidth: minW, widened, length };
+    }
+
+    function fitsSquare(poly, size) {
+        const c = poly.reduce((s, p) => ({ x: s.x + p.x / poly.length, y: s.y + p.y / poly.length }), { x: 0, y: 0 });
+        const eps = 0.01;
+
+        for (let deg = 0; deg < 90; deg += 5) {
+            const r = (deg * Math.PI) / 180, cos = Math.cos(r), sin = Math.sin(r);
+            const rp = poly.map((p) => ({
+                x: (p.x - c.x) * cos + (p.y - c.y) * sin,
+                y: -(p.x - c.x) * sin + (p.y - c.y) * cos
+            }));
+            const xs = rp.map((p) => p.x), ys = rp.map((p) => p.y);
+
+            for (let x = Math.min(...xs); x <= Math.max(...xs) - size + 1e-6; x += 0.5) {
+                for (let y = Math.min(...ys); y <= Math.max(...ys) - size + 1e-6; y += 0.5) {
+                    const x0 = x + eps, x1 = x + size - eps, y0 = y + eps, y1 = y + size - eps;
+                    const xm = (x0 + x1) / 2, ym = (y0 + y1) / 2;
+                    const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1], [xm, y0], [x1, ym], [xm, y1], [x0, ym], [xm, ym]];
+
+                    if (!pts.every(([px, py]) => pointInPoly({ x: px, y: py }, rp))) continue;
+                    if (rp.some((p) => p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1)) continue;
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    function gridInside(poly, maxPts) {
+        const xs = poly.map((p) => p.x), ys = poly.map((p) => p.y);
+        const step = Math.max(2, Math.sqrt(Math.abs(signedArea(poly)) / maxPts));
+        const pts = [];
+
+        for (let x = Math.min(...xs) + step / 2; x < Math.max(...xs); x += step) {
+            for (let y = Math.min(...ys) + step / 2; y < Math.max(...ys); y += step) {
+                if (pointInPoly({ x, y }, poly)) pts.push({ x, y });
+            }
+        }
+        return pts;
+    }
+
+    function googleElevations(latLngs) {
+        return new Promise((resolve) => {
+            if (!window.google?.maps?.ElevationService || !latLngs.length) return resolve(null);
+
+            const guard = setTimeout(() => resolve(null), 6000);
+            try {
+                new google.maps.ElevationService().getElevationForLocations({ locations: latLngs }, (res, status) => {
+                    clearTimeout(guard);
+                    resolve(status === 'OK' && res && res.length === latLngs.length ? res.map((r) => r.elevation) : null);
+                });
+            } catch (error) {
+                clearTimeout(guard);
+                resolve(null);
+            }
+        });
+    }
+
+    function fallMetrics(samples, poly, rearPoly, mid, u, v) {
+        const pts = samples.map((p) => ({
+            ...p,
+            s: (p.x - mid.x) * u.x + (p.y - mid.y) * u.y,
+            t: (p.x - mid.x) * v.x + (p.y - mid.y) * v.y
+        }));
+        const lotS = poly.map((p) => (p.x - mid.x) * u.x + (p.y - mid.y) * u.y);
+        const lotT = poly.map((p) => (p.x - mid.x) * v.x + (p.y - mid.y) * v.y);
+        const width = Math.max(...lotS) - Math.min(...lotS);
+        const depth = Math.max(...lotT);
+
+        const rear = pts.filter((p) => pointInPoly(p, rearPoly));
+        const fallRear = rear.length >= 2
+            ? Math.max(...rear.map((p) => p.z)) - Math.min(...rear.map((p) => p.z))
+            : null;
+
+        if (pts.length < 4) return { fallRear, direction: '' };
+
+        const n = pts.length;
+        const ms = pts.reduce((s, p) => s + p.s, 0) / n;
+        const mt = pts.reduce((s, p) => s + p.t, 0) / n;
+        const mz = pts.reduce((s, p) => s + p.z, 0) / n;
+
+        let sss = 0, stt = 0, sst = 0, ssz = 0, stz = 0;
+        pts.forEach((p) => {
+            const ds = p.s - ms, dt = p.t - mt, dz = p.z - mz;
+            sss += ds * ds; stt += dt * dt; sst += ds * dt; ssz += ds * dz; stz += dt * dz;
+        });
+
+        const det = sss * stt - sst * sst;
+        if (Math.abs(det) < 1e-6) return { fallRear, direction: '' };
+
+        const a = (ssz * stt - stz * sst) / det;
+        const b = (stz * sss - ssz * sst) / det;
+        const alongDepth = Math.abs(b) * depth;
+        const alongWidth = Math.abs(a) * width;
+
+        let direction;
+        if (Math.max(alongDepth, alongWidth) < FLAT_FALL_M) direction = 'Flat';
+        else if (alongDepth >= alongWidth) direction = b > 0 ? 'To street' : 'To rear';
+        else direction = 'To side';
+
+        return { fallRear, direction };
+    }
+
+
+    const ZONE_GROUPS = [
+        { group: 'CDC zones', result: 'Can go to the CDC checks', reason: 'ZONE_CDC', zones: ['R1', 'R2', 'R3', 'R4'] },
+        { group: 'DA zones', result: 'DA PATHWAY', reason: 'ZONE_DA', zones: ['R5', 'RU1', 'RU2', 'RU4', 'RU5', 'C4'] },
+        {
+            group: 'Not suitable', result: 'NOT SUITABLE', reason: 'ZONE_PROHIBITED',
+            zones: ['C1', 'C2', 'C3', 'E2', 'E3', 'E4', 'E5', 'IN1', 'IN2', 'IN3', 'RE1', 'RE2',
+                'SP1', 'SP2', 'SP3', 'SP4', 'SP5', 'W1', 'W2', 'W3', 'W4']
+        }
+    ];
+
+    function getZoneResult(code) {
+        const zone = String(code || '').trim().toUpperCase();
+        if (!zone) return { zone: '', group: 'Not covered', result: 'SITE VISIT NEEDED', reason: 'MISSING_zone' };
+
+        const hit = ZONE_GROUPS.find((g) => g.zones.includes(zone));
+        return hit
+            ? { zone, group: hit.group, result: hit.result, reason: hit.reason }
+            : { zone, group: 'Not covered', result: 'SITE VISIT NEEDED', reason: 'ZONE_NOT_COVERED' };
+    }
+
+    const CUSTOMER_WORDING = {
+        'CDC PATHWAY': 'Good news. Your property may suit a fast-track approval.',
+        'CDC WITH CHECKS': 'Your property may suit a fast-track approval. We will confirm one or more items at your free site visit.',
+        'DA PATHWAY': 'Your property may suit a granny flat through a council application.',
+        'SITE VISIT NEEDED': 'Some information about your property was not available online, so we could not complete the check. A member of our sales team will contact you about your site and arrange a free visit.',
+        'NOT SUITABLE': 'A standard granny flat may not suit this property. Call us to talk through other options.'
+    };
+
+    const PRIORITY_BY_RESULT = { 'DA PATHWAY': 'P3', 'SITE VISIT NEEDED': 'P4', 'NOT SUITABLE': 'X' };
+
+
+    function runDecision(i) {
+        const reasons = [];
+        const add = (step, result, code) => reasons.push({ step, result, code });
+        const num = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+
+        const lotSize = num(i.lotSize) === null ? null : Math.round(num(i.lotSize));
+        const frontage = num(i.frontage) === null ? null : Math.round(num(i.frontage) * 10) / 10;
+        const laneway = num(i.lanewayWidth) === null ? null : Math.round(num(i.lanewayWidth) * 10) / 10;
+        const fall = num(i.fall) === null ? null : Math.round(num(i.fall) * 100) / 100;
+
+        const zone = String(i.zone || '').trim().toUpperCase();
+        const zoneInfo = getZoneResult(zone);
+        const lotType = i.lotType || '';
+
+        if (!i.hasBoundary) add(1, 'SITE VISIT NEEDED', 'MISSING_lot_boundary');
+        if (lotSize === null) add(1, 'SITE VISIT NEEDED', 'MISSING_lot_size');
+        if (!zone) add(1, 'SITE VISIT NEEDED', 'MISSING_zone');
+
+        if (zoneInfo.group === 'Not suitable') add(2, 'NOT SUITABLE', 'ZONE_PROHIBITED');
+        if (i.titleType === 'Strata' || i.titleType === 'Community') add(3, 'NOT SUITABLE', 'TITLE_STRATA');
+        if (lotSize !== null && lotSize < 300) add(4, 'NOT SUITABLE', 'LOT_UNDER_300');
+        if (zone && zoneInfo.group === 'Not covered') add(5, 'SITE VISIT NEEDED', 'ZONE_NOT_COVERED');
+
+        if (zoneInfo.group === 'DA zones') add(6, 'DA PATHWAY', 'ZONE_DA');
+        if (lotSize !== null && lotSize < 450) add(7, 'DA PATHWAY', 'LOT_UNDER_450');
+        if (lotType !== 'Battle-axe' && frontage !== null && frontage < 12) add(8, 'DA PATHWAY', 'FRONTAGE_UNDER_12');
+        if (lotType === 'Battle-axe' && (i.battleaxeBodyOk === 'No' || (laneway !== null && laneway < 3))) add(9, 'DA PATHWAY', 'BATTLEAXE_FAIL');
+        if (i.heritage === 'Item' || i.heritage === 'Conservation area') add(10, 'DA PATHWAY', 'HERITAGE');
+        if (i.environmental === 'Flagged') add(11, 'DA PATHWAY', 'ENV_SENSITIVE');
+
+        // 12 to 14. CDC with checks
+        if (i.flood === 'Flagged') add(12, 'CDC WITH CHECKS', 'FLOOD_CHECK');
+        if (i.bushfire === 'Flagged') add(13, 'CDC WITH CHECKS', 'BAL_CERT_NEEDED');
+        if (i.acidSulfate === 'Flagged') add(14, 'CDC WITH CHECKS', 'ASS_CHECK');
+
+        if (!reasons.length) add(15, 'CDC PATHWAY', 'CDC_OK');
+
+        const result = reasons[0].result;
+
+        const flags = [];
+        const notes = [];
+        if (result !== 'NOT SUITABLE') {
+            if (fall !== null && fall > 1.0) {
+                flags.push('SLOPE');
+                notes.push('The rear yard falls ' + fall.toFixed(1) + ' m. This may need extra footings.');
+            }
+            if (['To rear', 'To side', 'Flat'].includes(i.fallDirection)) {
+                flags.push('DRAINAGE_RISK');
+                notes.push('The land ' + (i.fallDirection === 'Flat' ? 'is flat' : 'falls ' + i.fallDirection.toLowerCase())
+                    + ', so drainage work (an easement, pump or absorption trench) may be needed.');
+            }
+            if (i.bushfire === 'Flagged') {
+                flags.push('BUSHFIRE_BUILD');
+                notes.push('The property is in a bushfire prone area, so bushfire (BAL) construction costs may apply.');
+            }
+        }
+
+        const priority = result === 'CDC PATHWAY' ? (flags.length ? 'P2' : 'P1')
+            : result === 'CDC WITH CHECKS' ? 'P2'
+                : PRIORITY_BY_RESULT[result];
+
+        // Confirm list: anything the tool could not work out
+        const unknown = (v) => !v || v === 'Unknown';
+        const confirm = [];
+        if (!i.titleType) confirm.push('Title type');
+        if (!lotType) confirm.push('Lot type (treated as Standard)');
+        if (frontage === null) confirm.push('Frontage');
+        if (lotType === 'Battle-axe') {
+            if (!i.battleaxeBodyOk) confirm.push('Battle-axe body size (12 m x 12 m)');
+            if (laneway === null) confirm.push('Laneway width');
+        }
+        if (fall === null) confirm.push('Fall in the rear build area');
+        if (!i.fallDirection) confirm.push('Fall direction');
+        if (unknown(i.bushfire)) confirm.push('Bushfire overlay');
+        if (unknown(i.flood)) confirm.push('Flood overlay');
+        if (unknown(i.heritage)) confirm.push('Heritage overlay');
+        if (unknown(i.acidSulfate)) confirm.push('Acid sulfate soils overlay');
+        if (unknown(i.environmental)) confirm.push('Environmental overlay');
+        confirm.push('Access width', 'Existing secondary dwelling', 'Drainage easement');
+        if (i.bushfire === 'Flagged') confirm.push('BAL rating (needs a BAL certificate)');
+
+        return {
+            result,
+            customerText: CUSTOMER_WORDING[result],
+            reasons: reasons.map((r) => r.code),
+            firstReason: reasons[0].code,
+            flags,
+            notes,
+            priority,
+            confirm,
+            used: { lotSize, frontage, laneway, fall }
+        };
+    }
+
+    function heritageType(epi, state) {
+        if (!epi && !state) return 'Unknown';
+
+        const classes = (epi?.features || []).map((f) => String(f.attributes?.LAY_CLASS || '').toLowerCase());
+        console.log('EPI heritage LAY_CLASS values:', classes);   // check these against the real values
+
+        if (state?.features?.length) return 'Item';
+        if (classes.some((c) => c.includes('conservation'))) return 'Conservation area';
+        if (epi?.features?.length) return 'Item';
+        return 'Not flagged';
+    }
+
+    async function analyseSite({ lotAttrs, lotFeatures, lotGeometry, lotXY, neighbourData, elevationPromise, address }) {
+        const out = { frontIdx: null, frontagePath: null, debug: {} };
+
+        // Title type from the plan label (SP = strata)
+        const plans = lotFeatures.map((f) => String(f.attributes?.planlabel || '').toUpperCase());
+        out.planLabel = plans[0] || '';
+        out.lotId = lotAttrs.lotidstring || '';
+        out.titleType = plans.some((p) => /^SP/.test(p)) ? 'Strata'
+            : plans.some((p) => /^(CP|PCP|NP)/.test(p)) ? 'Community'
+                : plans[0] ? 'Torrens' : '';
+
+        let surveyed = Number(lotAttrs.planlotarea);
+        if (String(lotAttrs.planlotareaunits || '').toLowerCase().startsWith('ha')) surveyed *= 10000;
+        const computed = lotAreaM2(lotGeometry.rings);
+        out.areaM2 = surveyed > 0 ? surveyed : computed;
+        out.areaSource = surveyed > 0 ? 'plan' : 'computed';
+        out.decisionAreaM2 = out.areaM2;
+
+        if (!lotXY) return out;
+        const { proj, poly } = lotXY;
+
+        try {
+            const neighbourRings = (neighbourData?.features || [])
+                .filter((f) => f.attributes?.cadid !== lotAttrs.cadid && f.geometry?.rings)
+                .flatMap((f) => f.geometry.rings.map((r) => r.map((p) => proj.toXY({ lng: p[0], lat: p[1] }))));
+
+            out.debug.neighbourRings = neighbourRings.length;
+            const boundary = analyseBoundary(poly, neighbourRings, proj.toXY(address));
+            if (!boundary) {
+                out.debug.note = 'No road-facing edges found (neighbours missing, or the road is itself a lot). Frontage goes on the confirm list.';
+                return out;
+            }
+
+            const { primary, sides, frontIdx } = boundary;
+            out.frontIdx = frontIdx;
+            out.frontage = primary.length;
+            out.frontagePath = [primary.edges[0].p, ...primary.edges.map((e) => e.q)].map(proj.toLL);
+
+            out.debug.sideCount = sides.length;
+            out.debug.sideLengthsM = sides.map((x) => Number(x.length.toFixed(1)));
+            const strip = analyseStrip(poly, primary.main);
+            out.debug.strip = {
+                frontWidthM: Number((strip.frontWidth || 0).toFixed(1)),
+                minWidthM: Number((strip.minWidth || 0).toFixed(1)),
+                widenedAfterM: strip.widened ? strip.length : null
+            };
+            const isBattleAxe = sides.length === 1
+                && strip.frontWidth > 0
+                && strip.frontWidth <= BATTLEAXE_MAX_FRONTAGE_M
+                && strip.widened
+                && strip.length >= BATTLEAXE_MIN_STRIP_M;
+
+            out.lotType = sides.length >= 2 ? 'Corner' : isBattleAxe ? 'Battle-axe' : 'Standard';
+
+            if (isBattleAxe) {
+                out.lanewayWidth = strip.minWidth;
+                const cut = { x: strip.mid.x + strip.v.x * strip.length, y: strip.mid.y + strip.v.y * strip.length };
+                const body = clipToInsideOfEdge(poly, cut, { x: cut.x + strip.u.x, y: cut.y + strip.u.y }, 0);
+                out.battleaxeBodyOk = body.length >= 3 && fitsSquare(body, BODY_SQUARE_M) ? 'Yes' : 'No';
+                if (body.length >= 3) out.decisionAreaM2 = Math.abs(signedArea(body));   // lot size without the laneway
+            }
+
+            const setback = buildSetbackPolygon(poly, frontIdx) || poly;
+            const depth = Math.max(...poly.map((p) =>
+                (p.x - strip.mid.x) * strip.v.x + (p.y - strip.mid.y) * strip.v.y));
+            const cutA = { x: strip.mid.x + strip.v.x * depth / 2, y: strip.mid.y + strip.v.y * depth / 2 };
+            const rearPoly = clipToInsideOfEdge(setback, cutA, { x: cutA.x + strip.u.x, y: cutA.y + strip.u.y }, 0);
+
+            const street = { x: strip.mid.x + strip.v.x * 0.5, y: strip.mid.y + strip.v.y * 0.5 };
+            const xy = gridInside(poly, 80).concat([street]);
+
+            let samples = null;
+            const z = await googleElevations(xy.map(proj.toLL));
+
+            if (z) {
+                out.debug.elevationSource = 'Google';
+                samples = xy.map((p, i) => ({ x: p.x, y: p.y, z: z[i] }));
+            } else {
+                out.debug.elevationSource = 'NSW spot heights (Google unavailable)';
+                const nsw = getElevationPoints(await elevationPromise);
+                samples = nsw
+                    .map((h) => ({ ...proj.toXY(h), z: h.elevation }))
+                    .filter((p) => pointInPoly(p, poly));
+            }
+
+            out.debug.sampleCount = samples ? samples.length : 0;
+            if (samples && samples.length >= 4) {
+                const m = fallMetrics(samples, poly, rearPoly, strip.mid, strip.u, strip.v);
+                out.fallRear = m.fallRear;
+                out.fallDirection = m.direction;
+            }
+        } catch (error) {
+            console.warn('Site analysis failed:', error);
+        }
+
+        return out;
+    }
+
+    /* ----- Form -----*/
 
     function initPropertyCheckForm() {
         const form = $('property-check-form');
@@ -530,11 +1060,16 @@ if (!window.propertyCheckFormScriptLoaded) {
                 lotSlope.textContent = '';
             }
 
-            ['property-lot-image', 'property-lot-geometry', 'property-lot-slope-data', 'property-lot-setback-path']
+            ['property-lot-image', 'property-lot-geometry', 'property-lot-slope-data', 'property-lot-setback-path',
+                'property-lot-frontage-path', 'title-type', 'plan-label', 'lot-type', 'frontage-m', 'battleaxe-body-ok',
+                'laneway-width', 'fall-meters', 'fall-direction', 'heritage-type', 'acid-sulfate', 'acid-sulfate-class',
+                'environmental', 'environmental-detail', 'zone-result', 'zone-group', 'zone-reason', 'lot-size-m2', 'decision-result', 'decision-reasons',
+                'decision-flags', 'decision-priority']
                 .forEach((id) => { ensureHidden(id).value = ''; });
 
-            ['property-address', 'zoning-code', 'zoning-name', 'min-lot-size', 'property-lga', 'property-latitude',
-                'property-longitude', 'property-bushfire', 'property-flood', 'property-state-heritage', 'property-epi-heritage']
+            ['property-address', 'zoning-code', 'zoning-name', 'min-lot-size', 'property-lga',
+                'property-latitude', 'property-longitude', 'property-bushfire', 'property-flood',
+                'property-state-heritage', 'property-epi-heritage']
                 .forEach((id) => { if ($(id)) $(id).value = ''; });
 
             setResultsLoading(true);
@@ -673,6 +1208,20 @@ if (!window.propertyCheckFormScriptLoaded) {
                 const bushfirePromise = settle('bushfire', queryPolygon('hazard', 229, lotGeometry));
                 const floodPromise = settle('flood', queryPolygon('hazard', 230, lotGeometry));
 
+                const newFailed = [];
+                const settleNew = (name, promise) => promise.catch((error) => {
+                    newFailed.push(name);
+                    console.warn(`NEW layer "${name}" unavailable:`, error?.message);
+                    return null;
+                });
+                const assPromise = settleNew('acid sulfate', queryPolygon('protection', 234, lotGeometry));
+
+                const envPromises = [243, 244, 245].map((layer) =>
+                    settleNew('environmental ' + layer, queryPolygon('protection', layer, lotGeometry)));
+
+                const neighboursPromise = settleNew('neighbouring lots',
+                    queryPolygon('parcel', 8, bboxPolygon(lotGeometry.rings, 0.00005)));
+
                 const elevationPromise = (async () => {
                     try {
                         const coords = lotGeometry.rings.flat();
@@ -761,7 +1310,97 @@ if (!window.propertyCheckFormScriptLoaded) {
                 if (failedLayers.length) console.warn('Partial NSW data. Missing layers:', failedLayers);
 
                 try {
-                    await displayLotSnapshot(lotGeometry, elevationPromise, isStale);
+                    const zoneResult = getZoneResult(zoningCode);
+
+                    ensureHidden('zone-result').value = zoneResult.result;
+                    ensureHidden('zone-group').value = zoneResult.group;
+                    ensureHidden('zone-reason').value = zoneResult.reason;
+
+                } catch (zoneError) {
+                    console.warn('Zone result could not be calculated:', zoneError);
+                }
+
+                let site = null;
+                try {
+                    const lotAttrs = lotData.features[0].attributes || {};
+                    const sitePaths = lotGeometry.rings.map((ring) => ring.map((p) => ({ lat: p[1], lng: p[0] })));
+                    const lotXY = prepareLotPoly(sitePaths);
+
+                    const [assData, neighbourData, ...envData] = await Promise.all([assPromise, neighboursPromise, ...envPromises]);
+                    if (isStale()) return;
+
+                    await loadGoogleMapsPlaces().catch(() => { });
+                    site = await analyseSite({
+                        lotAttrs,
+                        lotFeatures: lotData.features,
+                        lotGeometry,
+                        lotXY,
+                        neighbourData,
+                        elevationPromise,
+                        address: { lat: propertyLat, lng: propertyLng }
+                    });
+                    if (isStale()) return;
+
+                    const assClasses = (assData?.features || []).map((f) => String(f.attributes?.LAY_CLASS || '')).filter(Boolean);
+                    const acidSulfate = !assData ? 'Unknown'
+                        : assClasses.some((c) => /^class\s*[1-4]/i.test(c)) ? 'Flagged' : 'Not Flagged';
+
+                    const envNames = ['Terrestrial biodiversity', 'Wetlands', 'Environmentally sensitive land'];
+                    const envHits = envData.map((d, i) => (d?.features?.length ? envNames[i] : null)).filter(Boolean);
+                    const environmental = envData.every((d) => !d) ? 'Unknown' : envHits.length ? 'Flagged' : 'Not Flagged';
+
+                    const heritage = heritageType(epiHeritageData, stateHeritageData);
+
+                    const extra = {
+                        'title-type': site.titleType,
+                        'plan-label': site.planLabel,
+                        'lot-type': site.lotType,
+                        'frontage-m': site.frontage != null ? site.frontage.toFixed(1) : '',
+                        'battleaxe-body-ok': site.battleaxeBodyOk,
+                        'laneway-width': site.lanewayWidth != null ? site.lanewayWidth.toFixed(1) : '',
+                        'fall-meters': site.fallRear != null ? site.fallRear.toFixed(2) : '',
+                        'fall-direction': site.fallDirection,
+                        'heritage-type': heritage,
+                        'acid-sulfate': acidSulfate,
+                        'acid-sulfate-class': assClasses.join(', '),
+                        'environmental': environmental,
+                        'environmental-detail': envHits.join(', '),
+                        'property-lot-frontage-path': site.frontagePath ? JSON.stringify(site.frontagePath) : ''
+                    };
+                    Object.keys(extra).forEach((id) => { ensureHidden(id).value = extra[id] ?? ''; });
+
+                    const decision = runDecision({
+                        hasBoundary: !!lotGeometry,
+                        zone: zoningCode,
+                        titleType: site.titleType,
+                        lotSize: site.decisionAreaM2,
+                        lotType: site.lotType,
+                        frontage: site.frontage,
+                        battleaxeBodyOk: site.battleaxeBodyOk,
+                        lanewayWidth: site.lanewayWidth,
+                        heritage,
+                        environmental,
+                        flood,
+                        bushfire,
+                        acidSulfate,
+                        fall: site.fallRear,
+                        fallDirection: site.fallDirection
+                    });
+
+                    ensureHidden('lot-size-m2').value = decision.used.lotSize ?? '';
+                    ensureHidden('decision-result').value = decision.result;
+                    ensureHidden('decision-reasons').value = decision.reasons.join(', ');
+                    ensureHidden('decision-flags').value = decision.flags.join(', ');
+                    ensureHidden('decision-priority').value = decision.priority;
+                    ensureHidden('zone-result').value = decision.result;   // keep the older field in step
+
+                    if (newFailed.length) console.warn('New layers that failed:', newFailed);
+                } catch (newDataError) {
+                    console.warn('New site data could not be calculated:', newDataError);
+                }
+
+                try {
+                    await displayLotSnapshot(lotGeometry, elevationPromise, isStale, site);
                 } catch (snapshotError) {
                     console.error('Aerial snapshot generation failed:', snapshotError);
                     setMapLoading(false);
@@ -776,7 +1415,8 @@ if (!window.propertyCheckFormScriptLoaded) {
                 console.warn('➡️ Fallback active: visitor can still submit without NSW data.');
 
                 ensureHidden('property-address').value = address;
-                ['property-lot-geometry', 'property-lot-image', 'property-lot-slope-data', 'property-lot-setback-path']
+                ['property-lot-geometry', 'property-lot-image', 'property-lot-slope-data', 'property-lot-setback-path',
+                    'property-lot-frontage-path']
                     .forEach((id) => { ensureHidden(id).value = ''; });
 
                 if ($('property-lot-preview')) $('property-lot-preview').hidden = true;
@@ -789,7 +1429,7 @@ if (!window.propertyCheckFormScriptLoaded) {
             }
         }
 
-        async function displayLotSnapshot(geometry, elevationPromise, isStale = () => false) {
+        async function displayLotSnapshot(geometry, elevationPromise, isStale = () => false, site = null) {
             const preview = $('property-lot-preview');
             const mapElement = $('property-lot-map');
 

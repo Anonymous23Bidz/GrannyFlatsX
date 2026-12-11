@@ -148,7 +148,7 @@
     left: 16%;
     width: 8px;
     height: 21px;
-    background: var(--gxf-panel);
+    background: var(--e-global-color-12dfa84);
     transform: rotate(45deg);
 }
 
@@ -173,7 +173,7 @@
     padding: 0 20px 0 8px;
     width: 100%;
     padding: 8px 22px;
-    background: var(--gxf-panel);
+    background: #fcf8f4;
     z-index: 99999;
 }
 
@@ -624,19 +624,7 @@
     }
 }
 
-// Global scroll behaviors
-html {
-    scroll-padding-top: 100px;
-    scroll-snap-type: y proximity;
-}
 
-.elementor-widget-theme-post-content {
-    h2 {
-        scroll-snap-align: start;
-    }
-}
-
-// Table of Contents Widget Styles
 .in-this-guide-wrapper {
     .toc-header {
         font-size: 14px;
