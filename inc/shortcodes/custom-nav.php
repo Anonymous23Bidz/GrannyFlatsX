@@ -41,7 +41,6 @@ add_shortcode('gxf_mega_menu', function ($atts) {
 
     $id = wp_unique_id('gxf-mega-');
 
-
     $render_link = function ($item, $class) {
         $target = $item->target ?: '_self';
 
@@ -63,7 +62,6 @@ add_shortcode('gxf_mega_menu', function ($atts) {
             esc_html($item->title)
         );
     };
-
 
     ob_start();
 ?>
@@ -96,18 +94,18 @@ add_shortcode('gxf_mega_menu', function ($atts) {
 
                         <div class="gxf-mobile-submenu">
 
-                            <?php foreach ($top->children as $parent) : ?>
+                            <?php foreach ($top->children as $mobile_parent) : ?>
 
                                 <div class="gxf-mobile-group">
 
-                                    <?php echo $render_link($parent, 'gxf-mobile-parent-link'); ?>
+                                    <?php echo $render_link($mobile_parent, 'gxf-mobile-parent-link'); ?>
 
-                                    <?php if (!empty($parent->children)) : ?>
+                                    <?php if (!empty($mobile_parent->children)) : ?>
 
                                         <div class="gxf-mobile-child-links">
 
-                                            <?php foreach ($parent->children as $child) : ?>
-                                                <?php echo $render_link($child, 'gxf-mobile-child-link'); ?>
+                                            <?php foreach ($mobile_parent->children as $mobile_child) : ?>
+                                                <?php echo $render_link($mobile_child, 'gxf-mobile-child-link'); ?>
                                             <?php endforeach; ?>
 
                                         </div>
@@ -123,8 +121,8 @@ add_shortcode('gxf_mega_menu', function ($atts) {
                         <?php
                         $has_nested_children = (bool) array_filter(
                             $top->children,
-                            function ($item) {
-                                return !empty($item->children);
+                            function ($child_item) {
+                                return !empty($child_item->children);
                             }
                         );
                         ?>
@@ -132,7 +130,8 @@ add_shortcode('gxf_mega_menu', function ($atts) {
                         <div class="gxf-mega-panel <?php echo !$has_nested_children ? 'no-children' : ''; ?>">
 
                             <div class="gxf-mega-left"
-                                style="<?php echo !empty($parent->children) ? 'border-radius: 8px 0 0 8px;' : 'border-radius: 8px 8px;'; ?>">
+                                style="<?php echo $has_nested_children ? 'border-radius: 8px 0 0 8px;' : 'border-radius: 8px;'; ?>">
+
                                 <?php foreach ($top->children as $index => $parent) : ?>
 
                                     <div class="gxf-parent-row"
@@ -147,7 +146,7 @@ add_shortcode('gxf_mega_menu', function ($atts) {
 
                             </div>
 
-                            <?php if (!empty($parent->children)) : ?>
+                            <?php if ($has_nested_children) : ?>
                                 <div class="gxf-mega-right">
                                     <?php foreach ($top->children as $index => $parent) : ?>
                                         <div class="gxf-child-group"
