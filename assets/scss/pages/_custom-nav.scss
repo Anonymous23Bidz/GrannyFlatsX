@@ -58,7 +58,7 @@
     border: 0;
     border-bottom: 4px solid transparent;
     background: transparent;
-    color: #e1e5ee !important;
+    color: #fff !important;
     font-weight: 700;
     text-align: left;
     white-space: nowrap;
@@ -358,7 +358,7 @@
     }
 
     .sub-header .elementor-headline-plain-text.elementor-headline-text-wrapper {
-        color: #e1e5ee !important;
+        color: #fff !important;
     }
 
     .gxf-mega-nav .form-btn {
@@ -402,6 +402,7 @@
     }
 
 
+    html.gxf-submenu-open,
     body.gxf-submenu-open {
         overflow: hidden !important;
     }
@@ -430,29 +431,37 @@
     }
 
     .gxf-mega-nav .gxf-top-menu {
+        --gxf-menu-top: 150px;
+        --gxf-menu-gap: 12px;
+
         position: fixed !important;
-        top: 150px !important;
+        top: var(--gxf-menu-top) !important;
+        bottom: auto !important;
         left: 2% !important;
         right: 2% !important;
-        bottom: 12px !important;
         width: 92% !important;
         max-width: 1230px;
         min-width: 0 !important;
-        height: max-content !important;
-        max-height: none !important;
+
+        /* size to content, but never taller than the visible screen */
+        height: auto !important;
+        max-height: calc(100vh - var(--gxf-menu-top) - var(--gxf-menu-gap)) !important;
+        max-height: calc(100dvh - var(--gxf-menu-top) - var(--gxf-menu-gap)) !important;
+
         overflow-x: hidden !important;
         overflow-y: auto !important;
         -webkit-overflow-scrolling: touch;
-        overscroll-behavior-y: contain;
+        overscroll-behavior: contain;
+
         display: flex;
         flex-direction: column;
         align-items: stretch;
         justify-content: flex-start;
         gap: 0;
         margin: 0 auto !important;
-        padding: 12px 28px 32px !important;
+        padding: 12px 28px calc(32px + env(safe-area-inset-bottom)) !important;
         box-sizing: border-box;
-        background: #e7e8eb !important;
+        background: #FCF8F3 !important;
         border-radius: 24px 24px 0 0;
         opacity: 0;
         visibility: hidden;
@@ -461,7 +470,9 @@
         z-index: 99999 !important;
 
         @media (max-width: 728px) {
-            top: 0px;
+            .gxf-mega-nav .gxf-top-menu {
+                --gxf-menu-top: 0px;
+            }
         }
     }
 
@@ -527,7 +538,7 @@
     .gxf-mobile-submenu {
         display: none;
         width: 100%;
-        background: #e7e8eb !important;
+        background: #FCF8F3 !important;
     }
 
     .gxf-mega-nav.mobile-open .gxf-mobile-submenu {
