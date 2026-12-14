@@ -409,7 +409,6 @@
     /* The scrollable mobile menu panel */
     .gxf-mega-nav .gxf-top-menu {
         --gxf-menu-top: 120px;
-        /* JS overrides this with the real header height */
         --gxf-menu-gap: 12px;
 
         position: fixed !important;
@@ -421,7 +420,6 @@
         max-width: 1230px;
         min-width: 0 !important;
 
-        /* size to content, but never taller than the visible screen */
         height: auto !important;
         max-height: calc(100vh - var(--gxf-menu-top) - var(--gxf-menu-gap)) !important;
         max-height: calc(100dvh - var(--gxf-menu-top) - var(--gxf-menu-gap)) !important;
@@ -441,7 +439,7 @@
         padding: 12px 28px calc(32px + env(safe-area-inset-bottom, 0px)) !important;
         box-sizing: border-box;
         background: #FCF8F3 !important;
-        border-radius: 24px 24px 0 0;
+        border-radius: 24px 24px;
         opacity: 0;
         visibility: hidden;
         transform: translateY(-12px);
