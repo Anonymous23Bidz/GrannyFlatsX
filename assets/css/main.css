@@ -314,17 +314,6 @@ body.no-recent-events .recent-event-section {
   position: relative;
 }
 
-/* .gxf-top-trigger::before {
-    content: "";
-    position: absolute;
-    bottom: 2px;
-    left: 0;
-    z-index: 1;
-    width: 0;
-    height: 2px;
-    background: #cca43a;
-    transition: width .2s ease-out;
-} */
 .gxf-top-trigger:hover::before,
 .gxf-top-item.is-open > .gxf-top-trigger::before {
   width: 100%;
@@ -412,8 +401,6 @@ body.no-recent-events .recent-event-section {
 .gxf-mega-left {
   width: 100%;
   min-width: 220px;
-  padding: 0 20px 0 8px;
-  width: 100%;
   padding: 8px 22px;
   background: #fcf8f4;
   z-index: 99999;
@@ -504,10 +491,6 @@ body.no-recent-events .recent-event-section {
   border-bottom: 0 !important;
 }
 
-.gxf-mega-right .child-menu-wrapper:last-child {
-  border-bottom: 0;
-}
-
 .gxf-mega-panel.no-children {
   grid-template-columns: minmax(260px, 1fr);
   min-height: 0;
@@ -542,7 +525,10 @@ body.no-recent-events .recent-event-section {
   #open-menu {
     position: absolute;
     cursor: pointer;
-    transition: opacity 0.3s ease, visibility 0.3s ease;
+    opacity: 1;
+    visibility: visible;
+    transform: rotate(0deg);
+    transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
   }
   #open-menu.menu-icon-hidden {
     display: none !important;
@@ -554,13 +540,6 @@ body.no-recent-events .recent-event-section {
   #close-menu.menu-icon-visible {
     display: flex !important;
     justify-content: center;
-  }
-  #open-menu {
-    cursor: pointer;
-    opacity: 1;
-    visibility: visible;
-    transform: rotate(0deg);
-    transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
   }
   #open-menu.menu-icon-hidden {
     opacity: 0;
@@ -603,10 +582,10 @@ body.no-recent-events .recent-event-section {
     color: #fff !important;
     text-align: center;
     border-style: solid;
-    border-width: 2px 2px 2px 2px;
+    border-width: 2px;
     border-color: var(--e-global-color-text);
-    border-radius: 6px 6px 6px 6px;
-    padding: 16px 16px 16px 16px;
+    border-radius: 6px;
+    padding: 16px;
     margin-top: 24px;
   }
   .gxf-top-link.form-btn.outline-primary {
@@ -615,15 +594,16 @@ body.no-recent-events .recent-event-section {
     font-weight: 600;
     text-align: center;
     border-style: solid;
-    border-width: 2px 2px 2px 2px;
+    border-width: 2px;
     border-color: var(--e-global-color-primary);
-    border-radius: 6px 6px 6px 6px;
-    padding: 16px 16px 16px 16px;
+    border-radius: 6px;
+    padding: 16px;
     margin-top: 16px;
   }
   .gxf-top-link.form-btn.outline-primary:hover {
     color: var(--e-global-color-primary);
   }
+  /* Page scroll lock while the mobile menu is open */
   html.gxf-submenu-open,
   body.gxf-submenu-open {
     overflow: hidden !important;
@@ -648,15 +628,17 @@ body.no-recent-events .recent-event-section {
     width: 100%;
     z-index: 9999;
   }
+  /* The scrollable mobile menu panel */
   .gxf-mega-nav .gxf-top-menu {
-    --gxf-menu-top: 150px;
+    --gxf-menu-top: 120px;
+    /* JS overrides this with the real header height */
     --gxf-menu-gap: 12px;
     position: fixed !important;
     top: var(--gxf-menu-top) !important;
     bottom: auto !important;
     left: 2% !important;
     right: 2% !important;
-    width: 92% !important;
+    width: 96% !important;
     max-width: 1230px;
     min-width: 0 !important;
     /* size to content, but never taller than the visible screen */
@@ -667,13 +649,14 @@ body.no-recent-events .recent-event-section {
     overflow-y: auto !important;
     -webkit-overflow-scrolling: touch;
     overscroll-behavior: contain;
+    touch-action: pan-y;
     display: flex;
     flex-direction: column;
     align-items: stretch;
     justify-content: flex-start;
     gap: 0;
     margin: 0 auto !important;
-    padding: 12px 28px calc(32px + env(safe-area-inset-bottom)) !important;
+    padding: 12px 28px calc(32px + env(safe-area-inset-bottom, 0px)) !important;
     box-sizing: border-box;
     background: #FCF8F3 !important;
     border-radius: 24px 24px 0 0;
@@ -683,30 +666,19 @@ body.no-recent-events .recent-event-section {
     transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s linear 0.3s;
     z-index: 99999 !important;
   }
-  /* Hamburger icon animation */
-  /* Top line rotates down */
-  /* Middle line disappears */
-  /* Bottom line rotates up */
-}
-@media (max-width: 1200px) and (max-width: 728px) {
-  .gxf-mega-nav .gxf-top-menu .gxf-mega-nav .gxf-top-menu {
-    --gxf-menu-top: 0px;
-  }
-}
-@media (max-width: 1200px) {
   .gxf-mega-nav.mobile-open .gxf-top-menu {
     opacity: 1 !important;
     visibility: visible !important;
     transform: translateY(0);
     transition: opacity 0.3s ease, transform 0.3s ease, visibility 0s;
   }
-  .gxf-mega-nav.mobile-open .gxf-top-menu li {
+  .gxf-mega-nav .gxf-top-menu > li {
     flex: 0 0 auto !important;
     width: 100%;
     min-width: 0;
     box-sizing: border-box;
   }
-  .gxf-mega-nav.mobile-open .gxf-top-menu li:last-child {
+  .gxf-mega-nav .gxf-top-menu > li:last-child {
     padding-bottom: 16px;
   }
   .gxf-top-item {
@@ -759,7 +731,7 @@ body.no-recent-events .recent-event-section {
     flex-direction: column;
     gap: 0;
     width: 100%;
-    background: #e7e8eb;
+    background: transparent;
   }
   .gxf-mobile-parent-link,
   .gxf-mobile-child-link {
@@ -789,6 +761,7 @@ body.no-recent-events .recent-event-section {
   .gxf-mobile-toggle {
     display: none !important;
   }
+  /* Hamburger icon animation */
   #sub-menu .elementor-icon svg {
     width: 28px;
     height: 28px;
@@ -817,8 +790,6 @@ body.no-recent-events .recent-event-section {
   .gxf-hamburger span {
     transition: none;
   }
-}
-@media (prefers-reduced-motion: reduce) {
   .gxf-mega-nav .gxf-top-menu {
     transition: none !important;
   }

@@ -1,6 +1,6 @@
-
 function initGxfMenus() {
     const desktopHover = window.matchMedia('(hover: hover) and (min-width: 1025px)');
+    const MOBILE_MAX = 1200;
 
     document.querySelectorAll('.gxf-mega-nav').forEach(nav => {
         if (nav.dataset.menuInitialized === 'true') return;
@@ -10,6 +10,12 @@ function initGxfMenus() {
         const menuTrigger = header.querySelector('#open-menu');
         const closeTrigger = header.querySelector('#close-menu');
         const items = nav.querySelectorAll('.gxf-top-item.has-mega');
+        const menuList = nav.querySelector('.gxf-top-menu');
+
+        // Marks where the nav lives, so it can be put back after being moved to <body>
+        const placeholder = document.createComment('gxf-nav-placeholder');
+        nav.before(placeholder);
+        let restoreTimer = null;
 
         function closeSubmenus(except = null) {
             items.forEach(item => {
@@ -21,21 +27,56 @@ function initGxfMenus() {
             });
         }
 
+        function updateMenuTop() {
+            if (!menuList) return;
+            const bottom = Math.round(header.getBoundingClientRect().bottom);
+            const top = bottom > 0 ? bottom : 120;
+            menuList.style.setProperty('--gxf-menu-top', top + 'px');
+        }
+
+        function restoreNav() {
+            if (nav.parentNode === document.body && placeholder.parentNode) {
+                placeholder.after(nav);
+            }
+        }
+
         function setMenuState(isOpen) {
-            nav.classList.toggle('mobile-open', isOpen);
+            const isMobile = window.innerWidth <= MOBILE_MAX;
+            clearTimeout(restoreTimer);
+
+            if (isOpen && isMobile) {
+                updateMenuTop();
+                // Escape any Elementor parent with transform/filter that breaks position: fixed
+                if (nav.parentNode !== document.body) document.body.appendChild(nav);
+            } else if (nav.parentNode === document.body) {
+                if (isMobile) {
+                    // wait for the fade-out to finish, then put it back
+                    restoreTimer = setTimeout(() => {
+                        if (!nav.classList.contains('mobile-open')) restoreNav();
+                    }, 350);
+                } else {
+                    restoreNav();
+                }
+            }
+
+            const open = isOpen && isMobile;
+
+            nav.classList.toggle('mobile-open', open);
+            document.documentElement.classList.toggle('gxf-submenu-open', open);
+            document.body.classList.toggle('gxf-submenu-open', open);
 
             if (menuTrigger) {
-                menuTrigger.classList.toggle('menu-icon-hidden', isOpen);
-                menuTrigger.setAttribute('aria-expanded', String(isOpen));
+                menuTrigger.classList.toggle('menu-icon-hidden', open);
+                menuTrigger.setAttribute('aria-expanded', String(open));
                 menuTrigger.setAttribute(
                     'aria-label',
-                    isOpen ? 'Close navigation menu' : 'Open navigation menu'
+                    open ? 'Close navigation menu' : 'Open navigation menu'
                 );
             }
 
-            closeTrigger?.classList.toggle('menu-icon-visible', isOpen);
+            closeTrigger?.classList.toggle('menu-icon-visible', open);
 
-            if (!isOpen) closeSubmenus();
+            if (!open) closeSubmenus();
         }
 
         items.forEach(item => {
@@ -89,18 +130,41 @@ function initGxfMenus() {
             setMenuState(false);
         });
 
-        document.addEventListener('click', event => {
-            if (
-                !nav.contains(event.target) &&
-                !menuTrigger?.contains(event.target) &&
-                !closeTrigger?.contains(event.target)
-            ) {
+        // Close the mobile menu when a link inside it is tapped
+        nav.addEventListener('click', event => {
+            const link = event.target.closest('a');
+            if (link && nav.classList.contains('mobile-open')) {
                 setMenuState(false);
             }
         });
 
-        nav.addEventListener('keydown', event => {
+        // Tap outside
+        document.addEventListener('click', event => {
+            if (
+                nav.contains(event.target) ||
+                menuTrigger?.contains(event.target) ||
+                closeTrigger?.contains(event.target)
+            ) {
+                return;
+            }
+
+            if (nav.classList.contains('mobile-open')) {
+                setMenuState(false);
+            } else {
+                closeSubmenus();
+            }
+        });
+
+        document.addEventListener('keydown', event => {
             if (event.key === 'Escape') setMenuState(false);
+        });
+
+        window.addEventListener('resize', () => {
+            if (window.innerWidth > MOBILE_MAX) {
+                setMenuState(false);
+            } else if (nav.classList.contains('mobile-open')) {
+                updateMenuTop();
+            }
         });
 
         setMenuState(false);
@@ -164,11 +228,10 @@ window.addEventListener('resize', toggleAppointmentButton);
                 heading.setAttribute('id', elementId);
             }
 
-            // Truncate to first 6 words
+            // Truncate to first 4 words
             const fullText = heading.textContent.trim();
             const words = fullText.split(/\s+/);
-            const truncatedText = words.slice(0, 4).join(' ');
-            const headingText = words.length > 4 ? `${truncatedText}` : truncatedText;
+            const headingText = words.slice(0, 4).join(' ');
 
             const itemNumber = String(count).padStart(2, '0');
             count++;
@@ -208,7 +271,7 @@ window.addEventListener('resize', toggleAppointmentButton);
         // --- SCROLL SPY (ACTIVE LINK HIGHLIGHTING) ---
         const observerOptions = {
             root: null,
-            rootMargin: '-100px 0px -50% 0px', // Triggers when heading reaches upper portion of viewport
+            rootMargin: '-100px 0px -50% 0px',
             threshold: 0
         };
 
@@ -217,7 +280,6 @@ window.addEventListener('resize', toggleAppointmentButton);
                 if (entry.isIntersecting) {
                     const activeId = entry.target.getAttribute('id');
 
-                    // Remove active class from all links, add to current
                     linksMap.forEach(item => {
                         if (item.id === activeId) {
                             item.element.classList.add('active');
