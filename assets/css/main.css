@@ -595,13 +595,13 @@ body.no-recent-events .recent-event-section {
     text-align: center;
     border-style: solid;
     border-width: 2px;
-    border-color: var(--e-global-color-primary);
+    border-color: #455173;
     border-radius: 6px;
     padding: 16px;
     margin-top: 16px;
   }
   .gxf-top-link.form-btn.outline-primary:hover {
-    color: var(--e-global-color-primary);
+    color: #455173;
   }
   /* Page scroll lock while the mobile menu is open */
   html.gxf-submenu-open,
