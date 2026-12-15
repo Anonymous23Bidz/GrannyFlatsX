@@ -5,6 +5,10 @@ if (document.querySelector('.gxf-mega-nav')) {
     import('./pages/custom-nav.js');
 }
 
+if (document.querySelector('.gxf-mega-nav')) {
+    import('./pages/single-location.js');
+}
+
 if (document.querySelector('.custom-location-locator')) {
     import('./components/suburb-filter.js');
 }
