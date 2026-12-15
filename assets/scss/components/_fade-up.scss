@@ -1,0 +1,42 @@
+// .fade-up                -> animates the element itself
+// .fade-up-group          -> every direct child animates, staggered (no class needed on children)
+
+$ease: cubic-bezier(.22, 1, .36, 1);
+$duration: 1.2s;
+$distance: 40px;
+
+@mixin hidden {
+    opacity: 0;
+    translate: 0 $distance;
+}
+
+@mixin visible {
+    opacity: 1;
+    translate: none;
+}
+
+.js .fade-up:not(.fade-done),
+.js .fade-up-group>*:not(.fade-done) {
+    @include hidden;
+    transition: opacity $duration $ease, translate $duration $ease;
+    will-change: opacity, translate;
+
+    &.in-view {
+        @include visible;
+    }
+}
+
+.elementor-editor-active .fade-up,
+.elementor-editor-active .fade-up-group>* {
+    opacity: 1 !important;
+    translate: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .js .fade-up,
+    .js .fade-up-group>* {
+        @include visible;
+        transition: none;
+    }
+}

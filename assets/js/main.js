@@ -33,6 +33,10 @@ if (document.querySelector('.gxf-guest-form')) {
     import('./components/guest-registration-form.js');
 }
 
+if (document.querySelector('.fade-up')) {
+    import('./components/fade-up.js');
+}
+
 import('./utils/general-settings.js');
 
 // The quote form lives in the global off-canvas header, so it exists on every

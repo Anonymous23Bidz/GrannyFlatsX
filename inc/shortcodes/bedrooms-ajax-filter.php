@@ -1,9 +1,5 @@
 <?php
 
-/* ============================================================
- * FLOOR PLAN FILTER SHORTCODE
- * ============================================================ */
-
 function bedrooms_floorplan_filter_shortcode($atts)
 {
     $atts = shortcode_atts([
@@ -13,20 +9,12 @@ function bedrooms_floorplan_filter_shortcode($atts)
     $layout_taxonomy   = 'fp_layout';
     $features_taxonomy = 'feature';
 
-    /* 
-     * Layout terms
-     **/
-
     $layout_filter_terms = get_terms([
         'taxonomy'   => $layout_taxonomy,
         'hide_empty' => false,
         'orderby'    => 'name',
         'order'      => 'ASC',
     ]);
-
-    /* 
-     * Feature parent terms
-     *  */
 
     $features_filter_terms = get_terms([
         'taxonomy'   => $features_taxonomy,
@@ -35,10 +23,6 @@ function bedrooms_floorplan_filter_shortcode($atts)
         'order'      => 'ASC',
         'parent'     => 0,
     ]);
-
-    /* 
-     * Get floor area values
-     */
 
     $floorplan_query = new WP_Query([
         'post_type'      => $atts['post_type'],
@@ -67,15 +51,7 @@ function bedrooms_floorplan_filter_shortcode($atts)
         return (float) $a <=> (float) $b;
     });
 
-    /* 
-     * Unique filter ID
-     *  */
-
     $instance_id = 'bedrooms-fpf-' . wp_rand(10000, 999999);
-
-    /* 
-     * Layout display settings
-     *  */
 
     $layout_settings = [
         'wide' => [
@@ -380,10 +356,6 @@ function bedrooms_floorplan_results_shortcode($atts)
         'posts_per_page' => 4,
     ], $atts, 'floor_plan_results');
 
-    /* 
-     * Get current URL path
-     *  */
-
     $request_uri = isset($_SERVER['REQUEST_URI'])
         ? wp_unslash($_SERVER['REQUEST_URI'])
         : '';
@@ -391,10 +363,6 @@ function bedrooms_floorplan_results_shortcode($atts)
     $request_path = wp_parse_url($request_uri, PHP_URL_PATH);
 
     $request_path = trim($request_path, '/');
-
-    /* 
-     * Detect 1-bedroom / 2-bedroom / 3-bedroom
-     *  */
 
     $bedroom_number = '';
 
@@ -406,10 +374,6 @@ function bedrooms_floorplan_results_shortcode($atts)
         $bedroom_number = $matches[1];
     }
 
-    /* 
-     * Build query
-     *  */
-
     $query_args = [
         'post_type'      => $atts['post_type'],
         'post_status'    => 'publish',
@@ -417,18 +381,6 @@ function bedrooms_floorplan_results_shortcode($atts)
         'orderby'        => 'title',
         'order'          => 'ASC',
     ];
-
-    /* 
-     * IMPORTANT:
-     *
-     * Taxonomy:
-     * fp_bedrooms
-     *
-     * Term NAME:
-     * 1
-     * 2
-     * 3
-     *  */
 
     if ($bedroom_number !== '') {
 

@@ -4504,3 +4504,31 @@ body.gxf-lightbox-open {
     font-size: 17px;
   }
 }
+
+.js .fade-up:not(.fade-done),
+.js .fade-up-group > *:not(.fade-done) {
+  opacity: 0;
+  translate: 0 40px;
+  transition: opacity 1.2s cubic-bezier(0.22, 1, 0.36, 1), translate 1.2s cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, translate;
+}
+.js .fade-up:not(.fade-done).in-view,
+.js .fade-up-group > *:not(.fade-done).in-view {
+  opacity: 1;
+  translate: none;
+}
+
+.elementor-editor-active .fade-up,
+.elementor-editor-active .fade-up-group > * {
+  opacity: 1 !important;
+  translate: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .js .fade-up,
+  .js .fade-up-group > * {
+    opacity: 1;
+    translate: none;
+    transition: none;
+  }
+}
