@@ -282,39 +282,44 @@
         display: none !important;
     }
 
-    /* Icon swap: both icons stacked in the same spot, never display:none */
-    #open-menu,
-    #close-menu {
+    #open-menu {
         position: absolute;
-        display: flex;
-        justify-content: center;
-        align-items: center;
         cursor: pointer;
-        transform-origin: center;
+        opacity: 1;
+        visibility: visible;
+        transform: rotate(0deg);
         transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
     }
 
-    /* Default: menu closed -> hamburger shown, X hidden */
-    #open-menu {
-        opacity: 1;
-        visibility: visible;
-        pointer-events: auto;
-        transform: rotate(0deg);
+    #open-menu.menu-icon-hidden {
+        display: none !important;
     }
 
     #close-menu {
-        opacity: 0;
-        visibility: hidden;
-        pointer-events: none;
-        transform: rotate(-35deg);
+        display: none;
+        cursor: pointer;
     }
 
-    /* Menu open -> hamburger out, X in */
+    #close-menu.menu-icon-visible {
+        display: flex !important;
+        justify-content: center;
+    }
+
     #open-menu.menu-icon-hidden {
         opacity: 0;
         visibility: hidden;
         pointer-events: none;
         transform: rotate(35deg);
+    }
+
+    #close-menu {
+        display: flex;
+        cursor: pointer;
+        opacity: 0;
+        visibility: hidden;
+        pointer-events: none;
+        transform: rotate(-35deg);
+        transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
     }
 
     #close-menu.menu-icon-visible {
