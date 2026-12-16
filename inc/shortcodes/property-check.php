@@ -1613,11 +1613,10 @@ function gxf_generate_property_pdf(array $d, $map_path = '')
     $list('What this may mean for your build', $d['site_notes'] ?? []);
     $list('We confirm at your site visit', $d['site_visit'] ?? []);
 
+    // Decision table (admin PDF only), straight after the site visit list.
     if (!empty($d['show_decision'])) {
-        $pdf->AddPage();
-        $pdf->SetY(15);
-
-        $matched = array_map('intval', (array) ($d['decision_steps'] ?? []));
+        // Starts a new page only if the whole table will not fit.
+        $ensure_room(130);
 
         $section('Decision', [
             'Result'        => $d['result_label'],
@@ -1674,14 +1673,17 @@ function gxf_generate_property_pdf(array $d, $map_path = '')
         $pdf->Ln($gap);
     }
 
-    // Same aerial view size on the customer PDF and the admin PDF.
+    // Aerial view goes under the Decision table and shrinks to fit the space left.
     $disclaimer_y = !empty($d['client_view']) ? 265 : 268;
-    $map_size     = 95;
 
     if ($map_path && is_readable($map_path)) {
-        if ($pdf->GetY() + 8 + $map_size + 2 > $disclaimer_y - 4) {
+        // 16 = title and spacing around the image, plus room above the disclaimer.
+        $map_size = min(95, $disclaimer_y - 16 - $pdf->GetY());
+
+        if ($map_size < 50) {
             $pdf->AddPage();
             $pdf->SetY(15);
+            $map_size = 95;
         }
 
         $pdf->SetX(15);
@@ -1692,6 +1694,7 @@ function gxf_generate_property_pdf(array $d, $map_path = '')
         $pdf->SetY($pdf->GetY() + 1 + $map_size + 2);
     }
 
+    // Disclaimer at the bottom of the last page.
     if ($pdf->GetY() > $disclaimer_y - 6) {
         $pdf->AddPage();
         $disclaimer_y = 20;
