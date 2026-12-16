@@ -288,6 +288,7 @@
         opacity: 1;
         visibility: visible;
         transform: rotate(0deg);
+        transform-origin: center center;
         transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
     }
 
@@ -319,6 +320,7 @@
         visibility: hidden;
         pointer-events: none;
         transform: rotate(-35deg);
+        transform-origin: center center;
         transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
     }
 
@@ -406,7 +408,6 @@
         z-index: 9999;
     }
 
-    /* The scrollable mobile menu panel */
     .gxf-mega-nav .gxf-top-menu {
         --gxf-menu-top: 120px;
         --gxf-menu-gap: 12px;

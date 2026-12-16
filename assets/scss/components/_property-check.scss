@@ -447,8 +447,8 @@
         margin: 16px 0;
         padding: 16px 0;
 
-        // each section rises in, one after another
-        >* {
+        // each section rises in, one after another (the note has its own animation)
+        >*:not(.gfx-note) {
             opacity: 0;
             animation: gfx-rise .6s cubic-bezier(.22, 1, .36, 1) forwards;
 
@@ -722,6 +722,103 @@
     width: 100%;
     min-height: 260px;
     border-radius: 10px;
+}
+
+.gfx-email-note {
+    font-size: 14px;
+    text-align: center;
+    margin: 16px auto 0;
+}
+
+.gfx-field {
+    input[type="file"] {
+        cursor: pointer;
+
+        &::file-selector-button {
+            background: transparent;
+            font-size: 12px;
+            font-weight: 800;
+            color: #2f364f;
+            border: 2px solid #2f364f;
+            border-radius: 12px;
+            padding: 5px 11px;
+            margin-right: 8px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+        }
+
+        &.has-file {
+            &::file-selector-button {
+                background: #2f364f;
+                color: #fff;
+            }
+        }
+    }
+}
+
+.gfx-note {
+    display: none;
+    opacity: 0;
+
+    &.is-ready {
+        display: block;
+        border-top: 1px solid #d0d2dc;
+        margin-top: 16px;
+        padding-top: 16px;
+        animation: gfx-note-enter 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+
+        p {
+            opacity: 0;
+            animation: gfx-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+
+            &:nth-child(1) {
+                animation-delay: 0.15s;
+            }
+
+            &:nth-child(2) {
+                animation-delay: 0.35s;
+            }
+        }
+    }
+
+    p {
+        color: var(--e-global-color-primary);
+        font-size: 13px;
+        margin: 0px 6px 0;
+    }
+}
+
+@keyframes gfx-note-enter {
+    from {
+        opacity: 0;
+        transform: translateY(15px);
+    }
+
+    to {
+        opacity: 1;
+        transform: translateY(0);
+    }
+}
+
+.check-step {
+    animation: gfx-rise .4s ease-out both;
+}
+
+.check-success {
+    animation: gfx-pop .5s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+
+    .gfx-note.is-ready,
+    .gfx-note.is-ready p,
+    .check-step,
+    .check-success,
+    .is-skeleton {
+        animation: none;
+        opacity: 1;
+        transform: none;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

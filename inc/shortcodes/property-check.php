@@ -170,6 +170,10 @@ function property_check_form_shortcode()
                                 </div>
                             </div>
 
+                            <div class="gfx-note" id="gfx-note">
+                                <p id="res-note" aria-live="polite">Checking your property result…</p>
+                            </div>
+
                         </div>
 
                         <div class="gfx-label">
@@ -209,6 +213,10 @@ function property_check_form_shortcode()
                                 Send my report
                             </button>
                         </div>
+                        <p class="gfx-email-note">
+                            Full details will be sent to your email, covering site conditions,
+                            potential impacts on your build and what we'll confirm during your site inspection.
+                        </p>
                     </div>
 
                     <div class="gfx-stp" id="s4">
@@ -232,8 +240,8 @@ function property_check_form_shortcode()
 
     <script>
         window.propertyCheckAjaxUrl = <?php echo wp_json_encode(admin_url('admin-ajax.php')); ?>;
+        window.propertyCheckResultTexts = <?php echo wp_json_encode(gxf_result_texts()); ?>;
     </script>
-
 <?php
 
     return ob_get_clean();
@@ -1232,6 +1240,17 @@ function gxf_decision(array $i)
     ];
 }
 
+function gxf_result_texts()
+{
+    return [
+        'CDC PATHWAY'       => 'Your property appears to meet the main rules for fast-track approval (a Complying Development Certificate, or CDC). A private certifier approves it against fixed rules, with no council application. This usually means a faster approval and lower approval costs.',
+        'CDC WITH CHECKS'   => 'Your property appears to meet the main rules for fast-track approval (CDC). One or more items need a closer look, as explained below. These do not usually stop a granny flat, but they may add a report or some building cost.',
+        'DA PATHWAY'        => 'Your property does not meet all the fast-track rules, but a granny flat may still be approved through a council application (DA). A DA usually takes longer and costs more in council fees and reports. We manage the DA for you.',
+        'SITE VISIT NEEDED' => 'This does not mean your property is unsuitable. Some key information was not available online, so we could not finish the check. Our team will contact you to arrange a free site visit.',
+        'NOT SUITABLE'      => 'Based on public information, a standard granny flat may not suit this property. Call us to talk through other options.',
+    ];
+}
+
 /**
  * Builds the customer-facing wording for the PDF, following the
  * "Eligibility check report wording library".
@@ -1261,13 +1280,7 @@ function gxf_report_wording(array $i, array $decision)
     $fall     = is_numeric($i['fall']) ? round((float) $i['fall'], 2) : null;
 
     /* 1. Result */
-    $results = [
-        'CDC PATHWAY'       => 'Your property appears to meet the main rules for fast-track approval (a Complying Development Certificate, or CDC). A private certifier approves it against fixed rules, with no council application. This usually means a faster approval and lower approval costs.',
-        'CDC WITH CHECKS'   => 'Your property appears to meet the main rules for fast-track approval (CDC). One or more items need a closer look, as explained below. These do not usually stop a granny flat, but they may add a report or some building cost.',
-        'DA PATHWAY'        => 'Your property does not meet all the fast-track rules, but a granny flat may still be approved through a council application (DA). A DA usually takes longer and costs more in council fees and reports. We manage the DA for you.',
-        'SITE VISIT NEEDED' => 'This does not mean your property is unsuitable. Some key information was not available online, so we could not finish the check. Our team will contact you to arrange a free site visit.',
-        'NOT SUITABLE'      => 'Based on public information, a standard granny flat may not suit this property. Call us to talk through other options.',
-    ];
+    $results = gxf_result_texts();
 
     /* 2. Why (library order) */
     $why = [];

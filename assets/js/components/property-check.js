@@ -826,6 +826,29 @@ if (!window.propertyCheckFormScriptLoaded) {
             if (on) mapElement.innerHTML = '';
         }
 
+        function setResultNote(result) {
+            const el = $('res-note');
+            if (!el) return;
+
+            let text = window.propertyCheckResultTexts?.[result] || 'Checking your property result…';
+
+            text = text.replace('as explained below', 'as explained in your report');
+
+            el.textContent = text;
+        }
+
+        function revealResultNote() {
+            const note = $('gfx-note');
+            if (!note) return;
+
+            note.style.display = 'block';
+            note.classList.remove('is-ready');
+
+            void note.offsetWidth;
+
+            note.classList.add('is-ready');
+        }
+
         function setResultsLoading(on) {
             const block = $('res-block');
             if (!block) return;
@@ -837,12 +860,26 @@ if (!window.propertyCheckFormScriptLoaded) {
             SKELETON_VALUE_IDS.forEach((id) => {
                 const el = $(id);
                 if (!el) return;
+
                 el.classList.toggle('is-skeleton', on);
+
                 if (on) el.textContent = '\u00A0';
             });
 
             const preview = $('property-lot-preview');
             if (preview) preview.hidden = !on;
+
+            const note = $('gfx-note');
+
+            if (note) {
+                note.classList.remove('is-ready');
+                note.style.display = on ? 'none' : '';
+            }
+
+            if (on) {
+                setResultNote('');
+            }
+
             setMapLoading(on);
         }
 
@@ -1073,6 +1110,7 @@ if (!window.propertyCheckFormScriptLoaded) {
                 .forEach((id) => { if ($(id)) $(id).value = ''; });
 
             setResultsLoading(true);
+            setResultNote('');
             ensureHidden('property-data-status').value = '';
 
             function showResults() {
@@ -1088,8 +1126,6 @@ if (!window.propertyCheckFormScriptLoaded) {
                 output.classList.remove('show');
             }
             if (status) status.innerHTML = '';
-
-            showResults();
 
             async function query(resource, layer, geometry, geometryType, inSR, opts = {}) {
                 if (FORCE_NSW_FAIL) throw new Error('Simulated NSW failure');
@@ -1171,9 +1207,26 @@ if (!window.propertyCheckFormScriptLoaded) {
                 el.querySelector('.check-step-status').innerHTML = '<svg class="check-success" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 448 512" aria-hidden="true"><path d="M438.6 105.4C451.1 117.9 451.1 138.1 438.6 150.6L182.6 406.6C170.1 419.1 149.9 419.1 137.4 406.6L9.372 278.6C-3.124 266.1-3.124 245.9 9.372 233.4C21.87 220.9 42.13 220.9 54.63 233.4L159.1 338.7L393.4 105.4C405.9 92.88 426.1 92.88 438.6 105.4z"/></svg>';
             }
 
+            function failStep(el, label) {
+                el.querySelector('.check-step-content span').textContent = label;
+                el.querySelector('.check-step-status').innerHTML = '<span class="check-error" aria-hidden="true">!</span>';
+            }
+
+            // Ticks each row as soon as its own data arrives.
+            const track = (promise, el, label) => promise.then((data) => {
+                if (!isStale()) (data ? completeStep : failStep)(el, data ? label : label + ' unavailable');
+                return data;
+            });
+
             const parcelStep = addStep('step-parcel', 'Finding property boundary');
             const zoningStep = addStep('step-zoning', 'Zoning');
             const lotSizeStep = addStep('step-lot-size', 'Lot size');
+            const bushfireStep = addStep('step-bushfire', 'Bushfire hazard');
+            const heritageStep = addStep('step-heritage', 'Heritage');
+
+            // Fixed 3 seconds on the loading screen, then move on.
+            // Data keeps loading on the next step (skeletons + step 4 animation).
+            const advanceTimer = sleep(3000).then(showResults);
 
             try {
                 if (!Number.isFinite(propertyLat) || !Number.isFinite(propertyLng)) {
@@ -1189,10 +1242,16 @@ if (!window.propertyCheckFormScriptLoaded) {
                     return null;
                 });
 
-                const zoningPromise = settle('zoning', queryPoint('planning', 19));
-                const lotSizePromise = settle('lot size', queryPoint('planning', 22));
+                const zoningPromise = track(settle('zoning', queryPoint('planning', 19)), zoningStep, 'Zoning');
+                const lotSizePromise = track(settle('lot size', queryPoint('planning', 22)), lotSizeStep, 'Lot size');
                 const epiHeritagePromise = settle('epi heritage', queryPoint('planning', 16));
                 const stateHeritagePromise = settle('state heritage', queryPoint('planning', 221));
+
+                track(
+                    Promise.all([epiHeritagePromise, stateHeritagePromise]).then(([a, b]) => (a && b ? true : null)),
+                    heritageStep,
+                    'Heritage'
+                );
 
                 const lotData = await queryPoint('parcel', 8);
                 if (isStale()) return;
@@ -1205,7 +1264,7 @@ if (!window.propertyCheckFormScriptLoaded) {
 
                 completeStep(parcelStep, 'Property boundary found');
 
-                const bushfirePromise = settle('bushfire', queryPolygon('hazard', 229, lotGeometry));
+                const bushfirePromise = track(settle('bushfire', queryPolygon('hazard', 229, lotGeometry)), bushfireStep, 'Bushfire hazard');
                 const floodPromise = settle('flood', queryPolygon('hazard', 230, lotGeometry));
 
                 const newFailed = [];
@@ -1248,9 +1307,6 @@ if (!window.propertyCheckFormScriptLoaded) {
                     zoningPromise, lotSizePromise, epiHeritagePromise, stateHeritagePromise
                 ]);
                 if (isStale()) return;
-
-                completeStep(zoningStep, zoningData ? 'Zoning' : 'Zoning unavailable');
-                completeStep(lotSizeStep, lotSizeData ? 'Lot size' : 'Lot size unavailable');
 
                 const [bushfireData, floodData] = await Promise.all([bushfirePromise, floodPromise]);
                 if (isStale()) return;
@@ -1392,21 +1448,35 @@ if (!window.propertyCheckFormScriptLoaded) {
                     ensureHidden('decision-reasons').value = decision.reasons.join(', ');
                     ensureHidden('decision-flags').value = decision.flags.join(', ');
                     ensureHidden('decision-priority').value = decision.priority;
-                    ensureHidden('zone-result').value = decision.result;   // keep the older field in step
+                    ensureHidden('zone-result').value = decision.result;
+                    setResultNote(decision.result);
 
                     if (newFailed.length) console.warn('New layers that failed:', newFailed);
                 } catch (newDataError) {
                     console.warn('New site data could not be calculated:', newDataError);
+                    setResultNote('SITE VISIT NEEDED');
                 }
+
+                // Make sure the 3-second loading screen has finished, so the map
+                // is drawn in a visible container.
+                await advanceTimer;
+                if (isStale()) return;
+                showResults();
 
                 try {
                     await displayLotSnapshot(lotGeometry, elevationPromise, isStale, site);
                 } catch (snapshotError) {
                     console.error('Aerial snapshot generation failed:', snapshotError);
                     setMapLoading(false);
+
                     const preview = $('property-lot-preview');
                     if (preview) preview.hidden = true;
                 }
+
+                if (isStale()) return;
+
+                // The note appears last, once everything is loaded and the map is drawn.
+                revealResultNote();
             } catch (error) {
                 if (isStale()) return;
 
@@ -1707,3 +1777,9 @@ if (!window.propertyCheckFormScriptLoaded) {
         initPropertyCheckForm();
     }
 }
+
+document.addEventListener('change', function (e) {
+    if (e.target.matches('.gfx-field input[type="file"]')) {
+        e.target.classList.toggle('has-file', e.target.files.length > 0);
+    }
+});

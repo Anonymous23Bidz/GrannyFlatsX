@@ -528,6 +528,7 @@ body.no-recent-events .recent-event-section {
     opacity: 1;
     visibility: visible;
     transform: rotate(0deg);
+    transform-origin: center center;
     transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
   }
   #open-menu.menu-icon-hidden {
@@ -554,6 +555,7 @@ body.no-recent-events .recent-event-section {
     visibility: hidden;
     pointer-events: none;
     transform: rotate(-35deg);
+    transform-origin: center center;
     transition: opacity 0.3s ease, transform 0.3s ease, visibility 0.3s ease;
   }
   #close-menu.menu-icon-visible {
@@ -628,7 +630,6 @@ body.no-recent-events .recent-event-section {
     width: 100%;
     z-index: 9999;
   }
-  /* The scrollable mobile menu panel */
   .gxf-mega-nav .gxf-top-menu {
     --gxf-menu-top: 120px;
     --gxf-menu-gap: 12px;
@@ -2478,20 +2479,20 @@ button.faq-question:active {
   margin: 16px 0;
   padding: 16px 0;
 }
-.gfx-result.is-visible > * {
+.gfx-result.is-visible > *:not(.gfx-note) {
   opacity: 0;
   animation: gfx-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
 }
-.gfx-result.is-visible > *:nth-child(1) {
+.gfx-result.is-visible > *:not(.gfx-note):nth-child(1) {
   animation-delay: 0.05s;
 }
-.gfx-result.is-visible > *:nth-child(2) {
+.gfx-result.is-visible > *:not(.gfx-note):nth-child(2) {
   animation-delay: 0.2s;
 }
-.gfx-result.is-visible > *:nth-child(3) {
+.gfx-result.is-visible > *:not(.gfx-note):nth-child(3) {
   animation-delay: 0.35s;
 }
-.gfx-result.is-visible > *:nth-child(4) {
+.gfx-result.is-visible > *:not(.gfx-note):nth-child(4) {
   animation-delay: 0.5s;
 }
 .gfx-result.is-visible .gfx-result-head i {
@@ -2738,6 +2739,88 @@ button.faq-question:active {
   border-radius: 10px;
 }
 
+.gfx-email-note {
+  font-size: 14px;
+  text-align: center;
+  margin: 16px auto 0;
+}
+
+.gfx-field input[type=file] {
+  cursor: pointer;
+}
+.gfx-field input[type=file]::file-selector-button {
+  background: transparent;
+  font-size: 12px;
+  font-weight: 800;
+  color: #2f364f;
+  border: 2px solid #2f364f;
+  border-radius: 12px;
+  padding: 5px 11px;
+  margin-right: 8px;
+  cursor: pointer;
+  transition: all 0.3s ease;
+}
+.gfx-field input[type=file].has-file::file-selector-button {
+  background: #2f364f;
+  color: #fff;
+}
+
+.gfx-note {
+  display: none;
+  opacity: 0;
+}
+.gfx-note.is-ready {
+  display: block;
+  border-top: 1px solid #d0d2dc;
+  margin-top: 16px;
+  padding-top: 16px;
+  animation: gfx-note-enter 0.7s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.gfx-note.is-ready p {
+  opacity: 0;
+  animation: gfx-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+.gfx-note.is-ready p:nth-child(1) {
+  animation-delay: 0.15s;
+}
+.gfx-note.is-ready p:nth-child(2) {
+  animation-delay: 0.35s;
+}
+.gfx-note p {
+  color: var(--e-global-color-primary);
+  font-size: 13px;
+  margin: 0px 6px 0;
+}
+
+@keyframes gfx-note-enter {
+  from {
+    opacity: 0;
+    transform: translateY(15px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+.check-step {
+  animation: gfx-rise 0.4s ease-out both;
+}
+
+.check-success {
+  animation: gfx-pop 0.5s cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .gfx-note.is-ready,
+  .gfx-note.is-ready p,
+  .check-step,
+  .check-success,
+  .is-skeleton {
+    animation: none;
+    opacity: 1;
+    transform: none;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .is-skeleton {
     animation: none;
