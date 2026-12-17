@@ -280,3 +280,26 @@ add_shortcode('acf_datetime', function ($atts) {
 
     return esc_html($date->format($atts['format']));
 });
+
+add_action('elementor/query/has_video_review', function ($query) {
+    $meta_query = $query->get('meta_query');
+
+    if (! is_array($meta_query)) {
+        $meta_query = [];
+    }
+
+    $meta_query[] = [
+        'relation' => 'AND',
+        [
+            'key'     => 'video_review',
+            'compare' => 'EXISTS',
+        ],
+        [
+            'key'     => 'video_review',
+            'value'   => '',
+            'compare' => '!=',
+        ],
+    ];
+
+    $query->set('meta_query', $meta_query);
+});
