@@ -41,6 +41,10 @@ if (document.querySelector('.fade-up')) {
     import('./components/fade-up.js');
 }
 
+if (document.querySelector('.cp-card')) {
+    import('./components/testimonials.js');
+}
+
 import('./utils/general-settings.js');
 
 // The quote form lives in the global off-canvas header, so it exists on every
