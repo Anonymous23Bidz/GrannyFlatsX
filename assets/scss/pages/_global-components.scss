@@ -1,3 +1,7 @@
 body {
     overflow-x: hidden;
 }
+
+.upcoming-event:not(:has(.e-loop-item)) {
+    display: none !important;
+}
