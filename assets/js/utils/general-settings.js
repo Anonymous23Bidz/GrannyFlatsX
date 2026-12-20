@@ -52,7 +52,7 @@
 
 
 document.addEventListener('DOMContentLoaded', function () {
-    var grid = document.querySelector('.elementor-element-9e91852');
+    var grid = document.querySelector('.upcoming-event');
     if (!grid) return;
 
     var hasItems = grid.querySelector('.e-loop-item');
