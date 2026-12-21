@@ -31,15 +31,6 @@ h6 {
   font-weight: var(--e-global-typography-a12e548-font-weight);
 }
 
-p,
-span,
-a,
-label,
-input,
-select {
-  font-family: var(--wp--preset--font-family--dm-sans), sans-serif;
-}
-
 .mt-1 {
   margin-top: 8px !important;
 }
