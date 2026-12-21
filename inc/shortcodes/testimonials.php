@@ -6,24 +6,9 @@ if (! defined('ABSPATH')) {
 
 define('TM_DIR', __DIR__);
 define('TM_URL', str_replace(wp_normalize_path(get_stylesheet_directory()), get_stylesheet_directory_uri(), wp_normalize_path(__DIR__)));
+define('TM_TAXONOMY', 'broader_lga');
 
-/**
- * Filterable ACF fields.
- *   suffix: added to numeric labels ("2" => "2 Bedroom")
- *   all:    label of the "show everything" pill. Leave empty for NO "all" pill
- *           (clicking the active pill again clears that filter).
- */
-function tm_filter_fields()
-{
-    return array(
-        'bedrooms'  => array('suffix' => 'Bedroom',  'all' => 'All stories'),
-        'bathrooms' => array('suffix' => 'Bathroom', 'all' => ''),
-    );
-}
 
-/**
- * Register the stylesheet (only enqueued when the shortcode is on the page).
- */
 add_action('wp_enqueue_scripts', function () {
     $css = TM_DIR . '/assets/css/testimonials.css';
 
@@ -35,38 +20,48 @@ add_action('wp_enqueue_scripts', function () {
     );
 });
 
-/**
- * Get the choices of an ACF select field as value => label.
- */
-function tm_get_acf_choices($field_name, $suffix = '')
-{
-    $field = function_exists('acf_get_field') ? acf_get_field($field_name) : false;
 
-    if (! $field || empty($field['choices'])) {
+function tm_video_meta_query()
+{
+    return array(
+        'relation' => 'AND',
+        array('key' => 'video_review', 'compare' => 'EXISTS'),
+        array('key' => 'video_review', 'value' => '', 'compare' => '!='),
+    );
+}
+
+function tm_get_lga_choices($require_video = true)
+{
+    $args = array(
+        'post_type'      => 'completed-projects',
+        'post_status'    => 'publish',
+        'posts_per_page' => -1,
+        'fields'         => 'ids',
+    );
+    if ($require_video) {
+        $args['meta_query'] = tm_video_meta_query();
+    }
+
+    $post_ids = get_posts($args);
+
+    // An empty object_ids would return ALL terms, so stop here.
+    if (! $post_ids) {
         return array();
     }
 
-    $choices = array();
-    foreach ($field['choices'] as $value => $label) {
-        $choices[$value] = (is_numeric($label) && $suffix) ? $label . ' ' . $suffix : $label;
+    $terms = get_terms(array(
+        'taxonomy'   => TM_TAXONOMY,
+        'object_ids' => $post_ids,
+        'orderby'    => 'name',
+    ));
+
+    if (is_wp_error($terms)) {
+        return array();
     }
 
-    return $choices;
+    return wp_list_pluck($terms, 'name', 'slug');
 }
 
-/**
- * Is this ACF field stored as a serialized array (checkbox / multi-select)?
- */
-function tm_is_multi_value_field($field_name)
-{
-    $field = function_exists('acf_get_field') ? acf_get_field($field_name) : false;
-
-    return $field && ($field['type'] === 'checkbox' || ! empty($field['multiple']));
-}
-
-/**
- * Bed / bath icon images from the child theme.
- */
 function tm_icon($name)
 {
     $icons = array(
@@ -85,9 +80,6 @@ function tm_icon($name)
     );
 }
 
-/**
- * Build one "icon + number" stat.
- */
 function tm_stat($icon, $value, $title)
 {
     $value = is_array($value) ? implode(', ', $value) : $value;
@@ -101,49 +93,32 @@ function tm_stat($icon, $value, $title)
 /**
  * Query + markup builder (used by the shortcode AND the AJAX handler).
  *
- * @param array $filters       e.g. array('bedrooms' => '2', 'bathrooms' => '')
- * @param int   $paged
- * @param int   $per_page
- * @param bool  $require_video
+ * @param string $lga          broader_lga term slug, '' for all.
+ * @param int    $paged
+ * @param int    $per_page
+ * @param bool   $require_video
  */
-function tm_build_results($filters, $paged, $per_page, $require_video = true)
+function tm_build_results($lga, $paged, $per_page, $require_video = true)
 {
-    $meta_query = array('relation' => 'AND');
-
-    if ($require_video) {
-        $meta_query[] = array('key' => 'video_review', 'compare' => 'EXISTS');
-        $meta_query[] = array('key' => 'video_review', 'value' => '', 'compare' => '!=');
-    }
-
-    foreach (array_keys(tm_filter_fields()) as $key) {
-        if (! isset($filters[$key]) || $filters[$key] === '') {
-            continue;
-        }
-
-        if (tm_is_multi_value_field($key)) {
-            // Checkbox / multi-select values are saved as a serialized array.
-            $meta_query[] = array(
-                'key'     => $key,
-                'value'   => '"' . $filters[$key] . '"',
-                'compare' => 'LIKE',
-            );
-        } else {
-            $meta_query[] = array(
-                'key'     => $key,
-                'value'   => $filters[$key],
-                'compare' => '=',
-            );
-        }
-    }
-
     $args = array(
         'post_type'      => 'completed-projects', // hyphen
         'post_status'    => 'publish',
         'posts_per_page' => $per_page,
         'paged'          => $paged,
     );
-    if (count($meta_query) > 1) {
-        $args['meta_query'] = $meta_query;
+
+    if ($require_video) {
+        $args['meta_query'] = tm_video_meta_query();
+    }
+
+    if ($lga !== '') {
+        $args['tax_query'] = array(
+            array(
+                'taxonomy' => TM_TAXONOMY,
+                'field'    => 'slug',
+                'terms'    => $lga,
+            ),
+        );
     }
 
     $query = new WP_Query($args);
@@ -156,9 +131,7 @@ function tm_build_results($filters, $paged, $per_page, $require_video = true)
             $query->the_post();
 
             $post_id = get_the_ID();
-            $beds    = get_field('bedrooms', $post_id);
-            $baths   = get_field('bathrooms', $post_id);
-            $lgas    = get_the_terms($post_id, 'broader_lga');
+            $lgas    = get_the_terms($post_id, TM_TAXONOMY);
 
             $testimonial = wp_trim_words(
                 wp_strip_all_tags((string) get_field('customer_testimonial_text', $post_id, false)),
@@ -166,26 +139,14 @@ function tm_build_results($filters, $paged, $per_page, $require_video = true)
                 '…'
             );
 
-            // oEmbed field: the formatted value is the ready-made <iframe>.
             $video = get_field('video_review', $post_id);
             if ($video) {
                 $video = str_replace('<iframe', '<iframe loading="lazy"', $video);
             }
 
-            // Fallback image only when a project has no video.
             $thumb = (! $video && has_post_thumbnail()) ? get_the_post_thumbnail_url($post_id, 'large') : '';
 
-            // Meta line: location as text, beds / baths as icon + number.
-            // $stats is reset for every card.
             $location = ($lgas && ! is_wp_error($lgas)) ? implode(', ', wp_list_pluck($lgas, 'name')) : '';
-            $stats    = array();
-
-            // if ($beds !== '' && $beds !== null && $beds !== false) {
-            //     $stats[] = tm_stat('bed', $beds, 'Bed');
-            // }
-            // if ($baths !== '' && $baths !== null && $baths !== false) {
-            //     $stats[] = tm_stat('bath', $baths, 'Bath');
-            // }
 ?>
             <article class="cp-card">
                 <div class="cp-card__thumb">
@@ -199,16 +160,9 @@ function tm_build_results($filters, $paged, $per_page, $require_video = true)
                     <?php endif; ?>
                 </div>
                 <div class="cp-card__body">
-                    <?php if ($location || $stats) : ?>
+                    <?php if ($location) : ?>
                         <div class="cp-card__meta">
-                            <?php if ($location) : ?>
-                                <span><?php echo esc_html($location); ?></span>
-                            <?php endif; ?>
-                            <?php if ($location && $stats) : ?>
-                                <span>•</span>
-                            <?php endif; ?>
-                            <?php echo implode('', $stats); // escaped in tm_stat() 
-                            ?>
+                            <span><?php echo esc_html($location); ?></span>
                         </div>
                     <?php endif; ?>
                     <h3 class="cp-card__title"><a href="<?php the_permalink(); ?>"><?php the_title(); ?></a></h3>
@@ -259,17 +213,13 @@ function tm_ajax_filter()
 {
     check_ajax_referer('tm_nonce', 'nonce');
 
-    $filters = array();
-    foreach (array_keys(tm_filter_fields()) as $key) {
-        $filters[$key] = isset($_POST[$key]) ? sanitize_text_field(wp_unslash($_POST[$key])) : '';
-    }
-
+    $lga      = isset($_POST[TM_TAXONOMY]) ? sanitize_title(wp_unslash($_POST[TM_TAXONOMY])) : '';
     $paged    = isset($_POST['page']) ? max(1, absint($_POST['page'])) : 1;
     $per_page = isset($_POST['per_page']) ? max(1, absint($_POST['per_page'])) : 6;
     $require  = isset($_POST['require_video']) && $_POST['require_video'] === 'yes';
 
     wp_send_json_success(array(
-        'html' => tm_build_results($filters, $paged, $per_page, $require),
+        'html' => tm_build_results($lga, $paged, $per_page, $require),
     ));
 }
 add_action('wp_ajax_tm_filter', 'tm_ajax_filter');
@@ -290,16 +240,8 @@ add_shortcode('testimonials', function ($atts) {
     $per_page = absint($atts['per_page']);
     $require  = ($atts['require_video'] === 'yes');
 
-    // One row of pills per ACF field, built from the field's choices.
-    $groups  = array();
-    $initial = array();
-    foreach (tm_filter_fields() as $name => $config) {
-        $choices = tm_get_acf_choices($name, $config['suffix']);
-
-        // Optional "all" pill (bathrooms has none).
-        $groups[$name]  = $config['all'] !== '' ? array('' => $config['all']) + $choices : $choices;
-        $initial[$name] = '';
-    }
+    // "All" pill first, then one pill per LGA.
+    $choices = array('' => 'All locations') + tm_get_lga_choices($require);
 
     ob_start();
     ?>
@@ -310,21 +252,19 @@ add_shortcode('testimonials', function ($atts) {
         data-nonce="<?php echo esc_attr(wp_create_nonce('tm_nonce')); ?>">
 
         <div class="cp-filters">
-            <?php foreach ($groups as $name => $choices) : ?>
-                <?php foreach ($choices as $value => $label) : ?>
-                    <button
-                        type="button"
-                        class="cp-pill<?php echo (string) $value === '' ? ' is-active' : ''; ?>"
-                        data-filter="<?php echo esc_attr($name); ?>"
-                        data-value="<?php echo esc_attr($value); ?>">
-                        <?php echo esc_html($label); ?>
-                    </button>
-                <?php endforeach; ?>
+            <?php foreach ($choices as $value => $label) : ?>
+                <button
+                    type="button"
+                    class="cp-pill<?php echo (string) $value === '' ? ' is-active' : ''; ?>"
+                    data-filter="<?php echo esc_attr(TM_TAXONOMY); ?>"
+                    data-value="<?php echo esc_attr($value); ?>">
+                    <?php echo esc_html($label); ?>
+                </button>
             <?php endforeach; ?>
         </div>
 
         <div class="cp-results">
-            <?php echo tm_build_results($initial, 1, $per_page, $require); ?>
+            <?php echo tm_build_results('', 1, $per_page, $require); ?>
         </div>
     </div>
 <?php

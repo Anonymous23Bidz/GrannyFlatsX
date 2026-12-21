@@ -4622,7 +4622,7 @@ body.gxf-lightbox-open {
 }
 .cp-wrap .cp-pill {
   padding: 10px 24px;
-  border: 2px solid #8e93a8;
+  border: 1.5px solid #8e93a8;
   border-radius: 999px !important;
   background: transparent;
   color: #8e93a8;
@@ -4635,6 +4635,7 @@ body.gxf-lightbox-open {
   border-color: #232b4a;
   color: #fff;
   background: #232b4a;
+  border: 1.5px solid;
 }
 .cp-wrap .cp-pill.is-active {
   background: #232b4a;

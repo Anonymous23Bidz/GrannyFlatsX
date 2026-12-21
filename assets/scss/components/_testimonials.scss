@@ -40,10 +40,10 @@ $bp-mobile: 600px;
 
     .cp-pill {
         padding: 10px 24px;
-        border: 2px solid $pill-grey;
-        border-radius: $radius-full !important;
+        border: 1.5px solid #8e93a8;
+        border-radius: 999px !important;
         background: transparent;
-        color: $pill-grey;
+        color: #8e93a8;
         font-weight: 500;
         font-size: inherit;
         cursor: pointer;
@@ -53,6 +53,7 @@ $bp-mobile: 600px;
             border-color: $navy;
             color: $white;
             background: $navy;
+            border: 1.5px solid;
         }
 
         &.is-active {
