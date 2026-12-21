@@ -867,14 +867,14 @@ body {
   transition: transform 0.3s ease-in-out, background 0.3s ease-in-out, border-color 0.3s ease-in-out, color 0.3s ease-in-out !important;
 }
 .faq-item.is-active {
-  border: 1px solid var(--e-global-color-accent) !important;
+  border: 1px solid var(--e-global-color-2873643) !important;
 }
 .faq-item.is-active .faq-question__text {
-  color: var(--e-global-color-accent) !important;
+  color: var(--e-global-color-2873643) !important;
 }
 .faq-item.is-active .faq-question__icon {
   font-size: 34px;
-  color: var(--e-global-color-accent) !important;
+  color: var(--e-global-color-2873643) !important;
   transform: rotate(-45deg) !important;
 }
 
@@ -935,7 +935,7 @@ button.faq-question:active {
 
 .faq .faq-question:hover .faq-question__text,
 .faq .faq-question:focus .faq-question__text {
-  color: #c58c00 !important;
+  color: var(--e-global-color-2873643) !important;
 }
 
 /* FAQ Answer Grid Wrapper */
