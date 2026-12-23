@@ -405,7 +405,7 @@
 .fpf-wrapper .fpf-label {
     font-size: 15px;
     font-weight: 700;
-    color: #455173;
+    color: var(--e-global-color-primary);
     margin-bottom: 8px;
 }
 
@@ -657,7 +657,7 @@
 .fpf-wrapper .fpf-subbar-left {
     display: flex;
     align-items: center;
-    gap: 0px;
+    gap: 10px;
     flex-wrap: wrap;
 }
 
@@ -718,7 +718,7 @@
     display: inline-flex;
     align-items: center;
     gap: 4px;
-    background: #455173;
+    background: var(--e-global-color-primary);
     color: #ffffff;
     padding: 6px 14px;
     border-radius: 20px;
@@ -754,7 +754,7 @@
     font-size: 14px;
     font-weight: 700;
     text-wrap: nowrap;
-    color: #455173;
+    color: var(--e-global-color-primary);
 }
 
 .fpf-select-container.fpf-sort-container .fpf-native-select {

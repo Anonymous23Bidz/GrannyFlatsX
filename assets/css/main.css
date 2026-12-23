@@ -1384,7 +1384,7 @@ button.faq-question:active {
 .fpf-wrapper .fpf-label {
   font-size: 15px;
   font-weight: 700;
-  color: #455173;
+  color: var(--e-global-color-primary);
   margin-bottom: 8px;
 }
 
@@ -1636,7 +1636,7 @@ button.faq-question:active {
 .fpf-wrapper .fpf-subbar-left {
   display: flex;
   align-items: center;
-  gap: 0px;
+  gap: 10px;
   flex-wrap: wrap;
 }
 
@@ -1693,7 +1693,7 @@ button.faq-question:active {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  background: #455173;
+  background: var(--e-global-color-primary);
   color: #ffffff;
   padding: 6px 14px;
   border-radius: 20px;
@@ -1729,7 +1729,7 @@ button.faq-question:active {
   font-size: 14px;
   font-weight: 700;
   text-wrap: nowrap;
-  color: #455173;
+  color: var(--e-global-color-primary);
 }
 
 .fpf-select-container.fpf-sort-container .fpf-native-select {
