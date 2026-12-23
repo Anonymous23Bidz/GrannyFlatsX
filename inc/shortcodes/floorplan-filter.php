@@ -493,31 +493,6 @@ function custom_floorplan_filter_shortcode($atts)
 
                 </div>
 
-                <!-- Floor Area -->
-                <!-- <div class="fpf-field">
-                    <label class="fpf-label">Floor Area</label>
-                    <div class="fpf-select-container">
-                        <?php
-                        $floor_area_options = [
-                            'under-45' => 'Under 45 m²',
-                            '45-55'    => '45 to 55 m²',
-                            '55-60'    => '55 to 60 m²',
-                            'over-60'  => 'Over 60 m²',
-                        ];
-                        ?>
-
-                        <select class="fpf-native-select" name="floor_area">
-                            <option value="">Any Size</option>
-                            <?php foreach ($floor_area_options as $value => $label) : ?>
-                                <option value="<?php echo esc_attr($value); ?>">
-                                    <?php echo esc_html($label); ?>
-                                </option>
-                            <?php endforeach; ?>
-                        </select>
-                        <i class="fa-solid fa-chevron-down fpf-arrow"></i>
-                    </div>
-                </div> -->
-
                 <!-- Layout -->
                 <div class="fpf-field">
 
